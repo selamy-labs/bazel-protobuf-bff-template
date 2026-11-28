@@ -46,6 +46,12 @@ required "dev without an address" "--addr" "$dev" --allowed-origin=http://127.0.
 required "dev without an origin" "--allowed-origin" "$dev" --addr=127.0.0.1:0 --store=memory
 required "dev without a store" "--store" "$dev" --addr=127.0.0.1:0 --allowed-origin=http://127.0.0.1:5173
 
+rc=0
+timeout 10 "$dev" --addr=127.0.0.1:0 --allowed-origin=http://127.0.0.1:5173 --store=grpc >"$work/out" 2>"$work/err" </dev/null || rc=$?
+[[ $rc -eq 2 ]] || fail "dev with --store=grpc without endpoint: exit $rc"
+grep -qF -- "--store=grpc needs --grpc-endpoint" "$work/err" || fail "dev with --store=grpc without endpoint: message"
+if [[ -s "$work/out" ]]; then fail "dev with --store=grpc without endpoint: printed to stdout"; fi
+
 # stdin stays open and unread: a server that waited on it would never report ready.
 mkfifo "$work/stdin"
 sleep 60 >"$work/stdin" &
