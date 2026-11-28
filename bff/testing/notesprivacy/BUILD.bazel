@@ -1,0 +1,38 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+# Testonly stateful fake Notes gRPC owner and gRPC ports.Store adapter for Story #65 privacy proof.
+go_library(
+    name = "notesprivacy",
+    testonly = True,
+    srcs = [
+        "grpc_store.go",
+        "media.go",
+        "owner_fake.go",
+    ],
+    importpath = "example.com/bfftemplate/bff/testing/notesprivacy",
+    visibility = ["//web/e2e:__pkg__"],
+    deps = [
+        "//api:notes_connect_go",
+        "//api:notes_go",
+        "//bff/ports",
+        "@com_connectrpc_connect_v2//:connect",
+        "@com_connectrpc_connect_v2//connecthttp",
+        "@org_golang_google_protobuf//types/known/timestamppb",
+    ],
+)
+
+go_test(
+    name = "notesprivacy_test",
+    size = "small",
+    srcs = ["notesprivacy_test.go"],
+    embed = [":notesprivacy"],
+    deps = [
+        "//api:notes_connect_go",
+        "//api:notes_go",
+        "//bff/ports",
+        "//bff/ports/porttest",
+        "@com_connectrpc_connect_v2//:connect",
+        "@com_connectrpc_connect_v2//connecthttp",
+        "@org_golang_google_protobuf//types/known/timestamppb",
+    ],
+)

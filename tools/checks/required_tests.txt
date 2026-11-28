@@ -31,6 +31,7 @@
 //bff/server:server_test build-test
 //bff/transport:transport_test build-test
 //bff:dependency_rules_test build-test
+//bff/testing/notesprivacy:notesprivacy_test build-test
 //tools/dev:dev_test build-test
 //tools/dev/profile:profile_test build-test
 //tools/dev/record:media_test build-test
@@ -45,6 +46,7 @@
 //web/e2e:local_stack_e2e_test e2e
 //web/e2e:notes_e2e_test e2e
 //web/e2e:hosted_e2e_test e2e
+//web/e2e:notes_privacy_e2e_test e2e
 //web/e2e:signin_e2e_test e2e
 //web/e2e:same_origin_e2e_test e2e
 //web/e2e:connect_fake_test e2e
