@@ -186,6 +186,33 @@ cat "$out_dir/video-evidence-command.log"
 
 published=false
 if [[ "$status" == 0 ]]; then
+  grpc_dir="$stage_dir/bundle/grpc-save-reopen"
+  if [[ -f "$grpc_dir/grpc-save-reopen.webm" ]]; then
+    if command -v ffmpeg >/dev/null 2>&1; then
+      if ffmpeg -v error -y -i "$grpc_dir/grpc-save-reopen.webm" -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$grpc_dir/grpc-save-reopen.mp4" >>"$stage_dir/video-evidence-command.log" 2>&1 \
+        || ffmpeg -v error -y -i "$grpc_dir/grpc-save-reopen.webm" -c:v mpeg4 -pix_fmt yuv420p "$grpc_dir/grpc-save-reopen.mp4" >>"$stage_dir/video-evidence-command.log" 2>&1; then
+        if [[ -f "$grpc_dir/evidence.json" ]] && command -v python3 >/dev/null 2>&1; then
+          python3 - "$grpc_dir/evidence.json" "$grpc_dir/grpc-save-reopen.mp4" <<'PY' >>"$stage_dir/video-evidence-command.log" 2>&1 || status=$?
+import hashlib
+import json
+import pathlib
+import sys
+
+ev_path, mp4_path = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+data = json.loads(ev_path.read_text(encoding="utf-8"))
+raw = mp4_path.read_bytes()
+media = data.setdefault("media", {})
+media["mp4"] = mp4_path.name
+media["mp4Bytes"] = len(raw)
+media["mp4Sha256"] = hashlib.sha256(raw).hexdigest()
+ev_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+PY
+        fi
+      fi
+    else
+      echo "web_video_evidence: host ffmpeg unavailable; retaining webm, gif, frames, and brightRatio evidence" >>"$stage_dir/video-evidence-command.log"
+    fi
+  fi
   if [[ ! -f "$stage_dir/bundle/manifest.json" ]]; then
     echo "web_video_evidence: staged bundle missing manifest.json" >&2
     status=1
