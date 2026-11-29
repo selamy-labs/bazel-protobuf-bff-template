@@ -3,6 +3,7 @@ load("@bff_template_quality//:defs.bzl", "quality_binary")
 load("@npm//:defs.bzl", "npm_link_all_packages")
 load("@npm//:jscpd/package_json.bzl", jscpd_bin = "bin")
 load("@npm//:prettier/package_json.bzl", prettier_bin = "bin")
+load("@rules_python//python:defs.bzl", "py_test")
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//tools/hooks:tools.bzl", "QUALITY_TOOLS")
@@ -459,4 +460,18 @@ sh_test(
     srcs = ["tools/checks/web_video_evidence_test.sh"],
     args = ["$(rootpath tools/checks/web_video_evidence.sh)"],
     data = ["tools/checks/web_video_evidence.sh"],
+)
+
+py_test(
+    name = "story_evidence_producer_test",
+    size = "small",
+    srcs = ["tools/ci/tests/test_story_evidence.py"],
+    data = [
+        "tools/ci/story_evidence.py",
+        "tools/ci/tests/fixtures/black.jpg",
+        "tools/ci/tests/fixtures/white.jpg",
+        "@playwright_ffmpeg//:ffmpeg-linux",
+    ],
+    env = {"FFMPEG": "$(rootpath @playwright_ffmpeg//:ffmpeg-linux)"},
+    main = "tools/ci/tests/test_story_evidence.py",
 )

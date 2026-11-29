@@ -282,4 +282,36 @@ for prep_mode in broken-symlink empty-dist provenance-open-fail; do
   }
 done
 
+# PR events invoke the producer only after successful publication and propagate failures.
+mkdir -p "$repo/tools/ci"
+cat >"$repo/tools/ci/story_evidence.py" <<'PYPRODUCER'
+import json
+import os
+import pathlib
+import sys
+
+recording = pathlib.Path(sys.argv[sys.argv.index('--recording') + 1])
+result = json.loads((recording / 'command-result.json').read_text())
+assert result['exit'] == 0 and result['published'] is True
+assert result['revision'] == sys.argv[sys.argv.index('--tested-sha') + 1]
+decoder = pathlib.Path(sys.argv[sys.argv.index('--ffmpeg') + 1])
+assert decoder.relative_to(pathlib.Path.cwd()).as_posix() == (
+    'bazel-bin/tools/browser/browser/playwright-browsers/ffmpeg-1013/ffmpeg-linux'
+)
+pathlib.Path(os.environ['PRODUCER_CALL']).write_text('called')
+sys.exit(int(os.environ.get('PRODUCER_EXIT', '0')))
+PYPRODUCER
+STUB_EXIT=0 STUB_ARGS_LOG="$work/pr-args" PRODUCER_CALL="$work/producer-call" \
+  GITHUB_EVENT_NAME=pull_request "$repo/tools/checks/web_video_evidence.sh" --out "$work/pr-out" --allow-dirty >/dev/null
+[[ -f "$work/producer-call" ]] || { echo "FAIL PR producer not invoked" >&2; exit 1; }
+rm "$work/producer-call"
+rc=0
+STUB_EXIT=0 STUB_ARGS_LOG="$work/pr-args" PRODUCER_CALL="$work/producer-call" PRODUCER_EXIT=7 \
+  GITHUB_EVENT_NAME=pull_request "$repo/tools/checks/web_video_evidence.sh" --out "$work/pr-out" --allow-dirty >/dev/null || rc=$?
+[[ "$rc" -eq 7 ]] || { echo "FAIL producer failure not propagated" >&2; exit 1; }
+rm "$work/producer-call"
+STUB_EXIT=0 STUB_ARGS_LOG="$work/pr-args" PRODUCER_CALL="$work/producer-call" \
+  GITHUB_EVENT_NAME=push "$repo/tools/checks/web_video_evidence.sh" --out "$work/pr-out" --allow-dirty >/dev/null
+[[ ! -e "$work/producer-call" ]] || { echo "FAIL non-PR invoked producer" >&2; exit 1; }
+
 echo "ok   web_video_evidence_script_test"

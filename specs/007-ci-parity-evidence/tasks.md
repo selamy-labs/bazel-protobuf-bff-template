@@ -62,3 +62,7 @@ Remain open by design: parent T067 and T068, blocked on upstream releases.
 - T027: `a5ebd95`, then `e16718d` for the cleanup found in review.
 
 - [ ] T029 Preserve the exact startup vector in current-tree native Bazel clients and serialize exclusive native checks even with after_bazel; retain relative base-wrapper behavior. **Needs** merged T028 correction. **Spec** FR-028, FR-029. **Witness** production-registry native helper argument controls, exclusive critical-section controls, `runner_test`, unchanged full verifier, exact review/hosted/main and focused FUTURE acceptance.
+
+- [ ] T030 Produce the v1 story evidence envelope from the Notes recording, bind observed CI metadata,
+  preserve the read-only workflow and receipt policy. Independently verify hosted runs when available; CI completion is established by the trusted publisher.
+  **Witness** SE-001 in `acceptance-matrix.md`: real generated media and shell invocation controls; hosted artifact inspection pending.
