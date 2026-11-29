@@ -96,7 +96,7 @@ fi
 revision="$(git rev-parse --verify HEAD)"
 mkdir -p -- "$out_dir"
 out_dir="$(realpath -- "$out_dir")"
-rm -rf -- "$out_dir/desktop" "$out_dir/mobile" "$out_dir/manifest.json" "$out_dir/command-result.json" "$out_dir/video-evidence-command.log"
+rm -rf -- "$out_dir/desktop" "$out_dir/mobile" "$out_dir/manifest.json" "$out_dir/command-result.json" "$out_dir/video-evidence-command.log" "$out_dir/grpc-save-reopen" "$out_dir/story-evidence"
 
 stage_dir="$(mktemp -d)"
 before_wt=""
@@ -231,5 +231,10 @@ if [[ -n "$before_revision" ]]; then
 fi
 printf '{"exit":%s,"mode":"%s","published":%s,"revision":"%s","beforeRevision":%s}\n' \
   "$status" "$mode" "$published" "$revision" "$before_json" >"$out_dir/command-result.json"
+
+if [[ "$status" == 0 && "${GITHUB_EVENT_NAME:-}" == pull_request ]]; then
+  python3 "$root/tools/ci/story_evidence.py" --recording "$out_dir" --tested-sha "$revision" \
+    --ffmpeg "$root/bazel-bin/tools/browser/browser/playwright-browsers/ffmpeg-1013/ffmpeg-linux" || status=$?
+fi
 
 exit "$status"
