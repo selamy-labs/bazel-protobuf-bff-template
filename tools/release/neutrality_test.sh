@@ -950,4 +950,107 @@ EOFCOMMIT
   fi
 fi
 
+# 12) Published Factory App media commits on demo-evidence/pr-* (BFF #70)
+pub_name="selamy-factory-publisher[bot]"
+pub_email="349963252+selamy-factory-publisher[bot]${at}users.noreply.github.com"
+
+init_pub_repo() {
+  local dir="$1"
+  rm -rf "$dir"
+  git init -q -b main "$dir"
+  (
+    cd "$dir"
+    printf 'hello\n' >a.txt
+    git add a.txt
+    GIT_AUTHOR_NAME="claude-cir" GIT_AUTHOR_EMAIL="$claude_author" \
+      GIT_COMMITTER_NAME="selamy-labs-bot" GIT_COMMITTER_EMAIL="$bot_committer" \
+      git commit -q -m "initial clean main"
+  )
+}
+
+plant_isolated_commit() {
+  local dir="$1" ref_name="$2" an="$3" ae="$4" cn="$5" ce="$6" msg="$7" file_path="$8" file_content="$9" mode="${10:-100644}" parent="${11:-}"
+  local blob_sha tree_sha commit_sha cur_mode cur_type cur_sha i
+  local -a parts
+  blob_sha="$(printf '%s' "$file_content" | git -C "$dir" hash-object -w --stdin)"
+  IFS='/' read -r -a parts <<<"$file_path"
+  cur_mode="$mode"
+  cur_type="blob"
+  cur_sha="$blob_sha"
+  for ((i = ${#parts[@]} - 1; i >= 0; i--)); do
+    cur_sha="$(printf '%s %s %s\t%s\n' "$cur_mode" "$cur_type" "$cur_sha" "${parts[i]}" | git -C "$dir" mktree)"
+    cur_mode="040000"
+    cur_type="tree"
+  done
+  tree_sha="$cur_sha"
+  if [[ -n "$parent" ]]; then
+    commit_sha="$(printf '%s' "$msg" | GIT_AUTHOR_NAME="$an" GIT_AUTHOR_EMAIL="$ae" GIT_COMMITTER_NAME="$cn" GIT_COMMITTER_EMAIL="$ce" git -C "$dir" commit-tree "$tree_sha" -p "$parent")"
+  else
+    commit_sha="$(printf '%s' "$msg" | GIT_AUTHOR_NAME="$an" GIT_AUTHOR_EMAIL="$ae" GIT_COMMITTER_NAME="$cn" GIT_COMMITTER_EMAIL="$ce" git -C "$dir" commit-tree "$tree_sha")"
+  fi
+  git -C "$dir" update-ref "$ref_name" "$commit_sha"
+  printf '%s' "$commit_sha"
+}
+
+# 12a) Positive: local and remote-tracking demo-evidence/pr-* media, status.json, and publication fence commits pass
+init_pub_repo "$T/pub-ok"
+pub_media_sha="$(plant_isolated_commit "$T/pub-ok" "refs/heads/demo-evidence/pr-69" "$pub_name" "$pub_email" "GitHub" "$gh_noreply" "Record verified story media" "runs/123-1/grpc-save-reopen.webm" "webm-bytes")"
+plant_isolated_commit "$T/pub-ok" "refs/heads/demo-evidence/pr-69" "$pub_name" "$pub_email" "GitHub" "$gh_noreply" "$(printf 'Factory recording publication\n\n{"conclusion":"success","media_commit":"%s","phase":"idle"}' "$pub_media_sha")" "runs/123-1/grpc-save-reopen.gif" "GIF89a-bytes" 100644 "$pub_media_sha" >/dev/null
+plant_isolated_commit "$T/pub-ok" "refs/remotes/origin/demo-evidence/pr-70" "$pub_name" "$pub_email" "GitHub" "$gh_noreply" "Record current CI evidence status" "runs/124-1/status.json" "{\"schema_version\":\"v1\"}" >/dev/null
+expect "isolated App media, fence, and status commits on demo-evidence/pr-* pass" 0 "$S" "$T/pub-ok" --allow "$allow_canonical" --base "$(git -C "$T/pub-ok" rev-parse main)" --event push
+
+# 12b) Negative: unapproved source commit or App identity on main fails
+init_pub_repo "$T/pub-src-bad"
+(
+  cd "$T/pub-src-bad"
+  printf 'package main\n' >main.go
+  git add main.go
+  GIT_AUTHOR_NAME="$pub_name" GIT_AUTHOR_EMAIL="$pub_email" GIT_COMMITTER_NAME="GitHub" GIT_COMMITTER_EMAIL="$gh_noreply" git commit -q -m "Record verified story media"
+)
+expect "App identity committing source file on main fails" 1 "$S" "$T/pub-src-bad" --allow "$allow_canonical" --base "$(git -C "$T/pub-src-bad" rev-parse main^)" --event push
+
+# 12c) Negative: non-media path, executable mode, or source file inside demo-evidence/pr-* fails
+init_pub_repo "$T/pub-nonmedia"
+plant_isolated_commit "$T/pub-nonmedia" "refs/heads/demo-evidence/pr-69" "$pub_name" "$pub_email" "GitHub" "$gh_noreply" "Record verified story media" "bff/main.go" "package main" >/dev/null
+expect "App source file inside demo-evidence/pr-* fails" 1 "$S" "$T/pub-nonmedia" --allow "$allow_canonical" --base "$(git -C "$T/pub-nonmedia" rev-parse main)" --event push
+
+init_pub_repo "$T/pub-exec"
+plant_isolated_commit "$T/pub-exec" "refs/heads/demo-evidence/pr-69" "$pub_name" "$pub_email" "GitHub" "$gh_noreply" "Record verified story media" "runs/123-1/story.webm" "not-script" 100755 >/dev/null
+expect "executable mode inside demo-evidence/pr-* fails" 1 "$S" "$T/pub-exec" --allow "$allow_canonical" --base "$(git -C "$T/pub-exec" rev-parse main)" --event push
+
+# 12d) Negative: valid App media commit merged/reachable from main or tag fails
+init_pub_repo "$T/pub-merged"
+merged_media_sha="$(plant_isolated_commit "$T/pub-merged" "refs/heads/demo-evidence/pr-69" "$pub_name" "$pub_email" "GitHub" "$gh_noreply" "Record verified story media" "runs/123-1/story.webm" "webm-bytes")"
+git -C "$T/pub-merged" update-ref refs/heads/topic "$merged_media_sha"
+expect "App media commit reachable from non-evidence branch fails" 1 "$S" "$T/pub-merged" --allow "$allow_canonical" --base "$(git -C "$T/pub-merged" rev-parse main)" --event push
+git -C "$T/pub-merged" update-ref -d refs/heads/topic
+git -C "$T/pub-merged" checkout -q --detach "$merged_media_sha"
+expect "App media commit at detached HEAD fails" 1 "$S" "$T/pub-merged" --allow "$allow_canonical" --event push
+git -C "$T/pub-merged" checkout -q main
+git -C "$T/pub-merged" reset -q --hard "$merged_media_sha"
+expect "App media commit reachable from HEAD/main fails" 1 "$S" "$T/pub-merged" --allow "$allow_canonical" --event push
+
+# 12e) Negative: mismatched message or spoofed author name on demo-evidence/pr-* fails
+init_pub_repo "$T/pub-badmsg"
+plant_isolated_commit "$T/pub-badmsg" "refs/heads/demo-evidence/pr-69" "$pub_name" "$pub_email" "GitHub" "$gh_noreply" "Arbitrary message" "runs/123-1/story.webm" "webm-bytes" >/dev/null
+expect "App commit with non-contract message on demo-evidence/pr-* fails" 1 "$S" "$T/pub-badmsg" --allow "$allow_canonical" --base "$(git -C "$T/pub-badmsg" rev-parse main)" --event push
+
+init_pub_repo "$T/pub-badauthor"
+plant_isolated_commit "$T/pub-badauthor" "refs/heads/demo-evidence/pr-69" "Spoofed Bot" "$pub_email" "GitHub" "$gh_noreply" "Record verified story media" "runs/123-1/story.webm" "webm-bytes" >/dev/null
+expect "commit with mismatched author display name on demo-evidence/pr-* fails" 1 "$S" "$T/pub-badauthor" --allow "$allow_canonical" --base "$(git -C "$T/pub-badauthor" rev-parse main)" --event push
+
+# 12f) Negative: content secret/email leak or private marker inside demo-evidence/pr-* still fails
+init_pub_repo "$T/pub-leak"
+fake_pub_key="AKIA$(printf '%s%s' 'IOSFODNN' '7EXAMPLE')"
+plant_isolated_commit "$T/pub-leak" "refs/heads/demo-evidence/pr-69" "$pub_name" "$pub_email" "GitHub" "$gh_noreply" "Record current CI evidence status" "runs/123-1/status.json" "{\"leak\":\"$fake_pub_key\"}" >/dev/null
+expect "secret pattern inside demo-evidence/pr-* status.json fails" 1 "$S" "$T/pub-leak" --allow "$allow_canonical" --base "$(git -C "$T/pub-leak" rev-parse main)" --event push
+
+init_pub_repo "$T/pub-marker"
+plant_isolated_commit "$T/pub-marker" "refs/heads/demo-evidence/pr-69" "$pub_name" "$pub_email" "GitHub" "$gh_noreply" "Record current CI evidence status" "runs/123-1/status.json" "{\"note\":\"$marker\"}" >/dev/null
+expect "private marker inside demo-evidence/pr-* status.json fails" 1 "$S" "$T/pub-marker" --allow "$allow_canonical" --base "$(git -C "$T/pub-marker" rev-parse main)" --event push --markers "$T/markers" --mapping "$T/map-pub-marker"
+
+# 12g) Negative: App login rejected as PR actor on pull_request event
+printf '{"pull_request": {"user": {"login": "selamy-factory-publisher[bot]"}}}\n' >"$T/pr-event-pub.json"
+expect "PR event opened by selamy-factory-publisher[bot] fails neutrality" 1 env GITHUB_EVENT_NAME=pull_request GITHUB_EVENT_PATH="$T/pr-event-pub.json" GITHUB_ACTOR="$pub_name" "$S" "$T/pub-ok" --allow "$allow_canonical" --base "$(git -C "$T/pub-ok" rev-parse main)"
+
 echo "fixture failures: $failures"; exit "$failures"
