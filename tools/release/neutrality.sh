@@ -26,6 +26,65 @@ is_approved_author_email() {
     *) return 1 ;;
   esac
 }
+is_published_evidence_commit() {
+  local sha="$1" ae="$2" ce="$3"
+  local at="@"
+  local expected_ae="349963252+selamy-factory-publisher[bot]${at}users.noreply.github.com"
+  local expected_ce="noreply${at}github.com"
+  [[ "$ae" == "$expected_ae" && "$ce" == "$expected_ce" ]] || return 1
+  [[ -n "$allow" ]] || return 1
+  grep -qxF -- "selamy.dev" "$allow" || return 1
+  awk -v ce="$ce" '$1 == "committer" && tolower($2 "@" $3) == ce {found=1; exit} END {exit !found}' "$allow" || return 1
+
+  local an cn
+  an="$(git -C "$repo" log -1 --format='%an' "$sha" 2>/dev/null)" || return 1
+  cn="$(git -C "$repo" log -1 --format='%cn' "$sha" 2>/dev/null)" || return 1
+  [[ "$an" == "selamy-factory-publisher[bot]" && "$cn" == "GitHub" ]] || return 1
+
+  if git -C "$repo" rev-parse --verify --quiet "HEAD^{commit}" >/dev/null 2>&1; then
+    if git -C "$repo" merge-base --is-ancestor "$sha" HEAD 2>/dev/null; then
+      return 1
+    fi
+  fi
+
+  git -C "$repo" for-each-ref --contains="$sha" --format='%(refname)' >"$work/evidence-refs" 2>/dev/null || return 1
+  local ref_count=0 ref_name
+  local ref_re='^refs/(heads|remotes/origin)/demo-evidence/pr-[1-9][0-9]*$'
+  while IFS= read -r ref_name; do
+    [[ -n "$ref_name" ]] || continue
+    ref_count=$((ref_count + 1))
+    [[ "$ref_name" =~ $ref_re ]] || return 1
+  done <"$work/evidence-refs"
+  [[ $ref_count -gt 0 ]] || return 1
+
+  git -C "$repo" log -1 --format='%B' "$sha" >"$work/evidence-msg" 2>/dev/null || return 1
+  awk '
+    { lines[NR] = $0 }
+    END {
+      n = NR
+      while (n > 0 && lines[n] == "") n--
+      if (n == 1 && (lines[1] == "Record verified story media" || lines[1] == "Record current CI evidence status")) exit 0
+      if (n == 3 && lines[1] == "Factory recording publication" && lines[2] == "" && lines[3] ~ /^[{].*[}]$/) exit 0
+      exit 1
+    }
+  ' "$work/evidence-msg" || return 1
+
+  git -C "$repo" ls-tree -r -z "$sha" >"$work/evidence-tree.z" 2>/dev/null || return 1
+  local tree_entries=0 entry meta path mode obj_type
+  local tree_path_re='^runs/[1-9][0-9]*-[1-9][0-9]*/([A-Za-z0-9][A-Za-z0-9_-]{0,127}\.(webm|gif)|status\.json)$'
+  while IFS= read -r -d '' entry; do
+    tree_entries=$((tree_entries + 1))
+    meta="${entry%%$'\t'*}"
+    path="${entry#*$'\t'}"
+    [[ "$path" != *$'\n'* ]] || return 1
+    mode="${meta%% *}"
+    obj_type="${meta#* }"; obj_type="${obj_type%% *}"
+    [[ "$mode" == "100644" && "$obj_type" == "blob" ]] || return 1
+    [[ "$path" =~ $tree_path_re ]] || return 1
+  done <"$work/evidence-tree.z"
+  [[ $tree_entries -gt 0 ]] || return 1
+  return 0
+}
 repo="${1:?usage: neutrality.sh <repository> [--allow <file>] [--markers <file> --mapping <file>] [--base <rev>] [--event <name>] [--event-path <file>]}"
 shift
 allow="" markers="" mapping="" base="" event="${GITHUB_EVENT_NAME:-}" event_path="${GITHUB_EVENT_PATH:-}" explicit_event_path=0 target_commit="" internal_simulation=0
@@ -213,7 +272,12 @@ while IFS= read -r sha; do
     is_decided_commit=1
   fi
 
-  if [[ $is_decided_commit -eq 0 ]]; then
+  is_published_evidence=0
+  if [[ $is_decided_commit -eq 0 ]] && is_published_evidence_commit "$sha" "$ae" "$ce"; then
+    is_published_evidence=1
+  fi
+
+  if [[ $is_decided_commit -eq 0 && $is_published_evidence -eq 0 ]]; then
     if [[ -n "$allow" ]] && grep -qxF -- "selamy.dev" "$allow"; then
       if ! is_approved_author_email "$ae"; then
         if [[ "$ae" == *"@selamy.dev" ]]; then
@@ -259,7 +323,9 @@ while IFS= read -r sha; do
     fi
   fi
 
-  if [[ -n "$allow" && -n "$ce" ]] && awk -v ce="$ce" '$1 == "committer" && tolower($2 "@" $3) == ce {found=1; exit} END {exit !found}' "$allow"; then
+  if [[ $is_published_evidence -eq 1 ]]; then
+    git -C "$repo" log -1 --format='%an%n%cn%n%B' "$sha" >"$work/commit/$sha" || die "cannot read commit $sha"
+  elif [[ -n "$allow" && -n "$ce" ]] && awk -v ce="$ce" '$1 == "committer" && tolower($2 "@" $3) == ce {found=1; exit} END {exit !found}' "$allow"; then
     git -C "$repo" log -1 --format='%an%n%ae%n%cn%n%B' "$sha" >"$work/commit/$sha" || die "cannot read commit $sha"
   else
     cp "$work/commit_full/$sha" "$work/commit/$sha"

@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { serve } from "../serve/serve.mjs";
 import { startStatefulNotesConnectFake } from "./connect-notes-fake.mjs";
+import { runStandaloneStory63Recording } from "./grpc-save-reopen.mjs";
 import {
   VIEWPORTS,
   hashDirectoryTree,
@@ -208,6 +209,22 @@ async function runCli() {
   console.log(
     `video-evidence: verified ${verified.videoCount} videos and ${verified.screenshotCount} screenshots (${verified.totalBytes} bytes) in ${path.dirname(manifestPath)}`,
   );
+  const bffBin = process.env.BFF_BIN;
+  const grpcOwnerBin = process.env.GRPC_OWNER_BIN;
+  const notesCliBin = process.env.NOTES_CLI_BIN;
+  if (options.mode === "representative-smoke" && bffBin && grpcOwnerBin && notesCliBin) {
+    const grpcEvidence = await runStandaloneStory63Recording({
+      outDir: path.join(path.resolve(options.outDir), "grpc-save-reopen"),
+      bffBin,
+      grpcOwnerBin,
+      notesCliBin,
+      webDist,
+      revision: options.revision,
+    });
+    console.log(
+      `video-evidence: recorded story #63 gRPC proof (${grpcEvidence.media.frames} frames, brightRatio=${grpcEvidence.media.brightRatio}, calls=${grpcEvidence.ownerGrpcSummary.totalCalls})`,
+    );
+  }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -1,0 +1,435 @@
+// Package grpcstore provides a deterministic, stateful testonly fake downstream Notes gRPC service
+// and an HTTP/2 Connect gRPC store adapter implementing ports.Store over loopback (#63).
+package grpcstore
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	connect "connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	notesv1 "example.com/bfftemplate/api/template/notes/v1"
+	"example.com/bfftemplate/api/template/notes/v1/notesv1connect"
+	"example.com/bfftemplate/bff/adapters/store/local"
+	"example.com/bfftemplate/bff/ports"
+)
+
+// OwnerHeader carries the BFF-authenticated owner subject to the fake Notes gRPC owner.
+const OwnerHeader = "x-notes-owner"
+
+const (
+	servicePathPrefix = "/template.notes.v1.NoteService/"
+	requestsPath      = "/_fake/requests"
+	namePrefix        = "notes/"
+	maxTitleRunes     = 120
+	maxBodyRunes      = 4000
+)
+
+var noteIDPattern = regexp.MustCompile(`\A[a-z0-9-]{1,64}\z`)
+
+// OwnerConfig configures the stateful fake Notes gRPC owner.
+type OwnerConfig struct {
+	Addr       string
+	StateDir   string
+	LedgerPath string
+}
+
+// RequestRecord records one gRPC invocation received by the fake owner.
+type RequestRecord struct {
+	Sequence    int    `json:"sequence"`
+	Procedure   string `json:"procedure"`
+	Protocol    string `json:"protocol"`
+	ContentType string `json:"contentType"`
+	Owner       string `json:"owner"`
+	NoteName    string `json:"noteName,omitempty"`
+	Status      string `json:"status"`
+	Timestamp   string `json:"timestamp"`
+}
+
+// OwnerSummary summarizes recorded owner gRPC calls for proof assertions.
+type OwnerSummary struct {
+	TotalCalls   int             `json:"totalCalls"`
+	Procedures   map[string]int  `json:"procedures"`
+	ContentTypes []string        `json:"contentTypes"`
+	HTTPProtos   []string        `json:"httpProtos"`
+	Owners       []string        `json:"owners"`
+	Requests     []RequestRecord `json:"requests"`
+}
+
+// Owner is a loopback-only HTTP/2 fake downstream owner implementing template.notes.v1.NoteService.
+type Owner struct {
+	listener   net.Listener
+	server     *http.Server
+	store      *local.Store
+	ledgerPath string
+	mu         sync.Mutex
+	records    []RequestRecord
+}
+
+type traceKey struct{}
+
+type callTrace struct {
+	owner    string
+	noteName string
+	status   string
+}
+
+// StartOwner validates cfg, opens durable disk storage, and starts serving gRPC over HTTP/2 h2c.
+func StartOwner(cfg OwnerConfig) (*Owner, error) {
+	if err := validateLoopbackAddr(cfg.Addr); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(cfg.StateDir) == "" {
+		return nil, errors.New("grpcstore owner: StateDir is required")
+	}
+	notesStore, err := local.Open(filepath.Join(cfg.StateDir, "notes"))
+	if err != nil {
+		return nil, err
+	}
+	ledgerPath := cfg.LedgerPath
+	if ledgerPath == "" {
+		ledgerPath = filepath.Join(cfg.StateDir, "grpc-requests.jsonl")
+	}
+	records, err := loadLedger(ledgerPath)
+	if err != nil {
+		return nil, err
+	}
+	ln, err := net.Listen("tcp", cfg.Addr)
+	if err != nil {
+		return nil, fmt.Errorf("grpcstore owner listen: %w", err)
+	}
+	owner := &Owner{
+		listener:   ln,
+		store:      notesStore,
+		ledgerPath: ledgerPath,
+		records:    records,
+	}
+	owner.server = owner.buildHTTPServer()
+	go func() {
+		_ = owner.server.Serve(ln)
+	}()
+	return owner, nil
+}
+
+// Addr returns the listener's bound host:port.
+func (o *Owner) Addr() string {
+	return o.listener.Addr().String()
+}
+
+// Endpoint returns the loopback HTTP base URL for the fake gRPC owner.
+func (o *Owner) Endpoint() string {
+	return "http://" + o.Addr()
+}
+
+// Shutdown gracefully stops accepting new connections and closes the owner server.
+func (o *Owner) Shutdown(ctx context.Context) error {
+	err := o.server.Shutdown(ctx)
+	closeErr := o.listener.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+		return closeErr
+	}
+	return nil
+}
+
+// Requests returns a snapshot copy of all recorded gRPC requests across restarts.
+func (o *Owner) Requests() []RequestRecord {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return slices.Clone(o.records)
+}
+
+// Summary aggregates protocol, content-type, procedure, owner, and request entries.
+func (o *Owner) Summary() OwnerSummary {
+	records := o.Requests()
+	procedures := map[string]int{}
+	contentTypes := map[string]struct{}{}
+	protos := map[string]struct{}{}
+	owners := map[string]struct{}{}
+	for _, rec := range records {
+		procedures[rec.Procedure]++
+		if rec.ContentType != "" {
+			contentTypes[rec.ContentType] = struct{}{}
+		}
+		if rec.Protocol != "" {
+			protos[rec.Protocol] = struct{}{}
+		}
+		if rec.Owner != "" {
+			owners[rec.Owner] = struct{}{}
+		}
+	}
+	return OwnerSummary{
+		TotalCalls:   len(records),
+		Procedures:   procedures,
+		ContentTypes: sortedKeys(contentTypes),
+		HTTPProtos:   sortedKeys(protos),
+		Owners:       sortedKeys(owners),
+		Requests:     records,
+	}
+}
+
+func sortedKeys(items map[string]struct{}) []string {
+	if len(items) == 0 {
+		return []string{}
+	}
+	keys := slices.Collect(maps.Keys(items))
+	slices.Sort(keys)
+	return keys
+}
+
+func (o *Owner) buildHTTPServer() *http.Server {
+	connectServer := connect.NewServer()
+	notesv1connect.RegisterNoteServiceHandler(connectServer, &noteHandler{owner: o})
+	rpcMux := http.NewServeMux()
+	connecthttp.Mount(rpcMux, connectServer)
+
+	topMux := http.NewServeMux()
+	topMux.HandleFunc(requestsPath, o.handleRequests)
+	topMux.Handle("/", o.recordMiddleware(rpcMux))
+
+	protocols := new(http.Protocols)
+	protocols.SetHTTP1(true)
+	protocols.SetUnencryptedHTTP2(true)
+	return &http.Server{
+		Handler:           topMux,
+		Protocols:         protocols,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+}
+
+func (o *Owner) handleRequests(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(o.Summary())
+}
+
+func (o *Owner) recordMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, servicePathPrefix) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		trace := &callTrace{owner: strings.TrimSpace(r.Header.Get(OwnerHeader))}
+		ctx := context.WithValue(r.Context(), traceKey{}, trace)
+		next.ServeHTTP(w, r.WithContext(ctx))
+		status := trace.status
+		if status == "" {
+			status = "rejected"
+		}
+		o.appendRecord(RequestRecord{
+			Procedure:   r.URL.Path,
+			Protocol:    r.Proto,
+			ContentType: r.Header.Get("Content-Type"),
+			Owner:       trace.owner,
+			NoteName:    trace.noteName,
+			Status:      status,
+			Timestamp:   time.Now().UTC().Format(time.RFC3339Nano),
+		})
+	})
+}
+
+func (o *Owner) appendRecord(rec RequestRecord) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	rec.Sequence = len(o.records) + 1
+	o.records = append(o.records, rec)
+	_ = writeLedgerLine(o.ledgerPath, rec)
+}
+
+func writeLedgerLine(path string, rec RequestRecord) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	line, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = file.Close() }()
+	_, err = file.Write(append(line, '\n'))
+	return err
+}
+
+func loadLedger(path string) ([]RequestRecord, error) {
+	file, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("open ledger: %w", err)
+	}
+	defer func() { _ = file.Close() }()
+	var records []RequestRecord
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		text := strings.TrimSpace(scanner.Text())
+		if text == "" {
+			continue
+		}
+		var rec RequestRecord
+		if err := json.Unmarshal([]byte(text), &rec); err != nil {
+			return nil, fmt.Errorf("parse ledger line: %w", err)
+		}
+		records = append(records, rec)
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("scan ledger: %w", err)
+	}
+	return records, nil
+}
+
+type noteHandler struct{ owner *Owner }
+
+func traceFrom(ctx context.Context) *callTrace {
+	trace, _ := ctx.Value(traceKey{}).(*callTrace)
+	if trace == nil {
+		return &callTrace{}
+	}
+	return trace
+}
+
+func callerOwner(ctx context.Context) (string, error) {
+	info, ok := connect.CallInfoForServerContext(ctx)
+	if !ok {
+		return "", connect.NewError(connect.CodeUnauthenticated, "authentication is required")
+	}
+	owner := strings.TrimSpace(info.RequestHeader().Get(OwnerHeader))
+	if owner == "" {
+		return "", connect.NewError(connect.CodeUnauthenticated, "authentication is required")
+	}
+	return owner, nil
+}
+
+func (h *noteHandler) CreateNote(ctx context.Context, req *notesv1.CreateNoteRequest) (*notesv1.CreateNoteResponse, error) {
+	trace := traceFrom(ctx)
+	owner, err := callerOwner(ctx)
+	if err != nil {
+		trace.status = "unauthenticated"
+		return nil, err
+	}
+	noteReq := req.GetNote()
+	title := strings.TrimSpace(noteReq.GetTitle())
+	body := noteReq.GetBody()
+	if title == "" || utf8.RuneCountInString(title) > maxTitleRunes || utf8.RuneCountInString(body) > maxBodyRunes {
+		trace.status = "invalid_argument"
+		return nil, connect.NewError(connect.CodeInvalidArgument, "invalid note")
+	}
+	id, err := resolveCreateID(noteReq.GetName())
+	if err != nil {
+		trace.status = "invalid_argument"
+		return nil, err
+	}
+	createTime := time.Now().UTC()
+	if noteReq.GetCreateTime() != nil {
+		createTime = noteReq.GetCreateTime().AsTime().UTC()
+	}
+	note := ports.Note{Owner: owner, ID: id, Title: title, Body: body, CreateTime: createTime}
+	if err := h.owner.store.Put(ctx, note); err != nil {
+		trace.status = "unavailable"
+		return nil, connect.NewError(connect.CodeUnavailable, "store unavailable")
+	}
+	protoNote := noteToProto(note)
+	trace.noteName = protoNote.GetName()
+	trace.status = "ok"
+	return &notesv1.CreateNoteResponse{Note: protoNote}, nil
+}
+
+func (h *noteHandler) GetNote(ctx context.Context, req *notesv1.GetNoteRequest) (*notesv1.GetNoteResponse, error) {
+	trace := traceFrom(ctx)
+	owner, err := callerOwner(ctx)
+	if err != nil {
+		trace.status = "unauthenticated"
+		return nil, err
+	}
+	id, ok := parseNoteName(req.GetName())
+	if !ok {
+		trace.status = "invalid_argument"
+		return nil, connect.NewError(connect.CodeInvalidArgument, "invalid note name")
+	}
+	note, err := h.owner.store.Get(ctx, owner, id)
+	if errors.Is(err, ports.ErrNotFound) {
+		trace.noteName = namePrefix + id
+		trace.status = "not_found"
+		return nil, connect.NewError(connect.CodeNotFound, "note not found")
+	}
+	if err != nil {
+		trace.status = "unavailable"
+		return nil, connect.NewError(connect.CodeUnavailable, "store unavailable")
+	}
+	protoNote := noteToProto(note)
+	trace.noteName = protoNote.GetName()
+	trace.status = "ok"
+	return &notesv1.GetNoteResponse{Note: protoNote}, nil
+}
+
+func resolveCreateID(name string) (string, error) {
+	if name == "" {
+		return newNoteID(), nil
+	}
+	id, ok := parseNoteName(name)
+	if !ok {
+		return "", connect.NewError(connect.CodeInvalidArgument, "invalid note name")
+	}
+	return id, nil
+}
+
+func parseNoteName(name string) (string, bool) {
+	id, found := strings.CutPrefix(name, namePrefix)
+	if !found || !noteIDPattern.MatchString(id) {
+		return "", false
+	}
+	return id, true
+}
+
+func noteToProto(note ports.Note) *notesv1.Note {
+	return &notesv1.Note{
+		Name:       namePrefix + note.ID,
+		Title:      note.Title,
+		Body:       note.Body,
+		CreateTime: timestamppb.New(note.CreateTime),
+	}
+}
+
+func newNoteID() string {
+	var raw [16]byte
+	_, _ = rand.Read(raw[:])
+	return hex.EncodeToString(raw[:])
+}
+
+func validateLoopbackAddr(addr string) error {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("grpcstore owner: %w", err)
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || !ip.IsLoopback() {
+		return fmt.Errorf("grpcstore owner: %q is not a loopback IP address", addr)
+	}
+	return nil
+}
