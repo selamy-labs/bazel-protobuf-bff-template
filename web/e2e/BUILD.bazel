@@ -236,6 +236,7 @@ go_binary(
         "//bff/adapters/store/local",
         "//bff/ports",
         "//bff/testing/faults",
+        "//bff/testing/grpcstore",
         "//bff/testing/identity",
     ],
 )
@@ -350,6 +351,8 @@ CONNECT_FAKE_DATA = [
 ]
 
 VIDEO_EVIDENCE_DATA = BROWSER_DATA + CONNECT_FAKE_DATA + [
+    "grpc-media.mjs",
+    "grpc-save-reopen.mjs",
     "playwright.video.config.mjs",
     "record-notes-video.mjs",
     "stack.mjs",
@@ -371,6 +374,50 @@ js_test(
     entry_point = "connect-fake.test.mjs",
 )
 
+# Unit witness for PNG bright-ratio calculation and animated GIF89a encoding (#63).
+js_test(
+    name = "grpc_media_test",
+    size = "small",
+    data = ["grpc-media.mjs"],
+    entry_point = "grpc-helper.test.mjs",
+)
+
+# Browser <-> Python CLI save/reopen, interruption unavailable, and restart persistence over fake Notes gRPC owner (#63).
+playwright.playwright_test(
+    name = "grpc_save_reopen_e2e_test",
+    size = "large",
+    args = [
+        "test",
+        "--config",
+        "web/e2e/playwright.config.mjs",
+        "grpc-save-reopen.spec.mjs",
+        "--workers=1",
+        "--timeout=90000",
+    ],
+    data = BROWSER_DATA + [
+        "grpc-media.mjs",
+        "grpc-save-reopen.mjs",
+        "grpc-save-reopen.spec.mjs",
+        "issuer.mjs",
+        "playwright.config.mjs",
+        "stack.mjs",
+        "video-evidence.mjs",
+        "//:node_modules/@playwright/test",
+        "//bff/cmd/bff-dev",
+        "//bff/testing/grpcstore/cmd:fake-notes-grpc",
+        "//clients/python/notes_cli",
+        "//web/app:dist_dev",
+        "//web/serve:serve_lib",
+    ],
+    env = BROWSER_ENV | {
+        "BFF_BIN": "$(rootpath //bff/cmd/bff-dev)",
+        "GRPC_OWNER_BIN": "$(rootpath //bff/testing/grpcstore/cmd:fake-notes-grpc)",
+        "NOTES_CLI_BIN": "$(rootpath //clients/python/notes_cli)",
+        "WEB_DIST": "$(rootpath //web/app:dist_dev)",
+    },
+    no_copy_to_bin = ["//clients/python/notes_cli:main.py"],
+)
+
 # Positive, negative, and derivative-adoption verification for Playwright video evidence (#27).
 js_test(
     name = "video_evidence_test",
@@ -386,10 +433,18 @@ js_test(
 js_binary(
     name = "record_video_evidence",
     testonly = True,
-    data = VIDEO_EVIDENCE_DATA,
+    data = VIDEO_EVIDENCE_DATA + [
+        "//bff/cmd/bff-dev",
+        "//bff/testing/grpcstore/cmd:fake-notes-grpc",
+        "//clients/python/notes_cli",
+    ],
     entry_point = "record-notes-video.mjs",
     env = BROWSER_ENV | {
+        "BFF_BIN": "$(rootpath //bff/cmd/bff-dev)",
+        "GRPC_OWNER_BIN": "$(rootpath //bff/testing/grpcstore/cmd:fake-notes-grpc)",
+        "NOTES_CLI_BIN": "$(rootpath //clients/python/notes_cli)",
         "WEB_DIST": "$(rootpath //web/app:dist_dev)",
     },
+    no_copy_to_bin = ["//clients/python/notes_cli:main.py"],
     visibility = ["//visibility:public"],
 )

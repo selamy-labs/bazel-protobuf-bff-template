@@ -84,3 +84,9 @@
 //web/e2e:cli_web_roundtrip_e2e_test e2e
 //:publish_runtime_test build-test
 //:web_video_evidence_script_test build-test
+//:story_evidence_producer_test build-test
+//bff/testing/grpcstore:grpcstore_test build-test
+//bff/testing/grpcstore/cmd:cmd_test build-test
+//bff/cmd/bff-dev:bff_dev_test build-test
+//web/e2e:grpc_media_test e2e
+//web/e2e:grpc_save_reopen_e2e_test e2e

@@ -1,22 +1,42 @@
-load("@rules_go//go:def.bzl", "go_binary")
+load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 
 exports_files(
     ["main.go"],
     visibility = ["//web/e2e:__pkg__"],
 )
 
+DEPS = [
+    "//bff/adapters/memory",
+    "//bff/adapters/store/local",
+    "//bff/ports",
+    "//bff/server",
+    "//bff/testing/faults",
+    "//bff/testing/grpcstore",
+    "//bff/testing/identity",
+]
+
+go_library(
+    name = "bff_dev_lib",
+    testonly = True,
+    srcs = ["main.go"],
+    importpath = "example.com/bfftemplate/bff/cmd/bff-dev",
+    deps = DEPS,
+)
+
 # testonly: Bazel refuses a production target that depends on this binary or its test identity.
 go_binary(
     name = "bff-dev",
     testonly = True,
-    srcs = ["main.go"],
+    embed = [":bff_dev_lib"],
     visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "bff_dev_test",
+    size = "small",
+    srcs = ["main_test.go"],
+    embed = [":bff_dev_lib"],
     deps = [
-        "//bff/adapters/memory",
-        "//bff/adapters/store/local",
-        "//bff/ports",
-        "//bff/server",
-        "//bff/testing/faults",
-        "//bff/testing/identity",
+        "//bff/testing/grpcstore",
     ],
 )

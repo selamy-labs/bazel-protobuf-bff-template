@@ -6,6 +6,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -17,53 +18,68 @@ import (
 	"example.com/bfftemplate/bff/ports"
 	"example.com/bfftemplate/bff/server"
 	"example.com/bfftemplate/bff/testing/faults"
+	"example.com/bfftemplate/bff/testing/grpcstore"
 	testidentity "example.com/bfftemplate/bff/testing/identity"
 )
 
 func main() {
-	// Nothing here has a default (spec 011 FR-016): the local demo's values are declared once in the typed
-	// profile, and the launcher passes them; a bare run must say each one.
-	addr := flag.String("addr", "", "loopback listen address, required")
-	origin := flag.String("allowed-origin", "", "exact web origin, required")
-	storeKind := flag.String("store", "", "memory, or local with --data-dir; required")
-	dataDir := flag.String("data-dir", "", "the local store's directory")
-	flag.Parse()
-	for name, value := range map[string]string{"--addr": *addr, "--allowed-origin": *origin, "--store": *storeKind} {
-		if value == "" {
-			fmt.Fprintf(os.Stderr, "bff-dev: %s is required; the launcher passes it from tools/dev/profile.json\n", name)
-			os.Exit(2)
-		}
-	}
-	store, err := openStore(*storeKind, *dataDir)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "bff-dev: %v\n", err)
-		os.Exit(2)
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	os.Exit(run(ctx, os.Args[1:], os.Stdout, os.Stderr))
+}
 
-	fmt.Fprintln(os.Stderr, "bff-dev: TEST IDENTITY: any caller can claim any subject; never deploy this binary")
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	// Nothing here has a default (spec 011 FR-016): the local demo's values are declared once in the typed
+	// profile, and the launcher passes them; a bare run must say each one.
+	fs := flag.NewFlagSet("bff-dev", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	addr := fs.String("addr", "", "loopback listen address, required")
+	origin := fs.String("allowed-origin", "", "exact web origin, required")
+	storeKind := fs.String("store", "", "memory, local with --data-dir, or grpc with --grpc-endpoint; required")
+	dataDir := fs.String("data-dir", "", "the local store's directory")
+	grpcEndpoint := fs.String("grpc-endpoint", "", "loopback fake gRPC owner URL for --store=grpc")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	for _, item := range []struct {
+		name, value string
+	}{
+		{"--addr", *addr},
+		{"--allowed-origin", *origin},
+		{"--store", *storeKind},
+	} {
+		if item.value == "" {
+			fmt.Fprintf(stderr, "bff-dev: %s is required; the launcher passes it from tools/dev/profile.json\n", item.name)
+			return 2
+		}
+	}
+	store, err := openStore(*storeKind, *dataDir, *grpcEndpoint)
+	if err != nil {
+		fmt.Fprintf(stderr, "bff-dev: %v\n", err)
+		return 2
+	}
+	fmt.Fprintln(stderr, "bff-dev: TEST IDENTITY: any caller can claim any subject; never deploy this binary")
 	err = server.Run(ctx, server.Config{
 		Mode:          server.ModeDev,
 		Addr:          *addr,
 		AllowedOrigin: *origin,
 		Authenticator: testidentity.Authenticator{},
 		Store:         faults.Store{Next: store},
-		Logger:        slog.New(slog.NewJSONHandler(os.Stderr, nil)),
-		Stdout:        os.Stdout,
+		Logger:        slog.New(slog.NewJSONHandler(stderr, nil)),
+		Stdout:        stdout,
 		// The local demo's bounds, declared once here (spec 011 FR-016); the server carries none.
 		Calls:    server.CallLimits{DefaultDeadline: 2 * time.Second, MaxDeadline: 10 * time.Second, MaxRequestBytes: 64 << 10},
 		Listener: server.ListenerLimits{ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10, ShutdownBound: 5 * time.Second},
 	})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "bff-dev: %v\n", err)
-		stop()
-		os.Exit(1)
+		fmt.Fprintf(stderr, "bff-dev: %v\n", err)
+		return 1
 	}
+	return 0
 }
 
 // openStore is the one place the local demo's persistence is chosen (spec 012 FR-022).
-func openStore(kind, dir string) (ports.Store, error) {
+func openStore(kind, dir, grpcEndpoint string) (ports.Store, error) {
 	switch kind {
 	case "memory":
 		return memory.New(10000), nil // the local demo's bound, declared once here
@@ -72,7 +88,12 @@ func openStore(kind, dir string) (ports.Store, error) {
 			return nil, fmt.Errorf("--store=local needs --data-dir")
 		}
 		return local.Open(dir)
+	case "grpc":
+		if grpcEndpoint == "" {
+			return nil, fmt.Errorf("--store=grpc needs --grpc-endpoint")
+		}
+		return grpcstore.Open(grpcEndpoint)
 	default:
-		return nil, fmt.Errorf("--store=%q is neither memory nor local", kind)
+		return nil, fmt.Errorf("--store=%q is not memory, local, or grpc", kind)
 	}
 }
