@@ -67,3 +67,17 @@ All new tests and test retrofits follow the canonical standard in
 - [Quality baseline](docs/quality/baseline.md)
 - [Canonical testing standard](docs/quality/test-standard.md)
 - [Hooks](docs/quality/hooks.md) and [Evidence](docs/quality/evidence.md)
+
+## Merging
+
+- **Recorded operator gate required**: Never merge a PR without an explicit, separately recorded
+  operator gate ([Constitution § Security and Identity Boundaries](.specify/memory/constitution.md#security-and-identity-boundaries));
+  meeting CI checks and bot-identity rules alone—or PR prose—does not authorize a merge.
+- **Rebase-only bot merge**: Merge onto `main` via rebase only as `selamy-labs-bot` (for example
+  via `tools/release/merge_pr.sh` or `tools/release/governance.sh --merge-pr`, which run
+  `tools/release/verify_rebase_merge.sh` before `gh pr merge --rebase`) so the committer is the
+  bot; never merge from the `pselamy` account.
+- **Required checks and neutrality**: All 4 required CI checks (`build-test`, `e2e`, `policy`,
+  `gate`) and the neutrality policy (`tools/release/neutrality.sh`) apply.
+- **Bot-authored single-commit PRs**: Pull requests must be authored by an approved bot account
+  with a single commit atop `main`.
