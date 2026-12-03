@@ -1,0 +1,9 @@
+load("@rules_python//python:defs.bzl", "py_library")
+
+py_library(
+    name = "bff_dev",
+    testonly = True,
+    srcs = ["bff_dev.py"],
+    imports = ["."],
+    visibility = ["//clients/python:__subpackages__"],
+)

@@ -30,4 +30,5 @@ py_test(
         "NOTES_CLI_BIN": "$(rootpath :notes_cli)",
     },
     main = "cli_test.py",
+    deps = ["//clients/python/testing:bff_dev"],
 )
