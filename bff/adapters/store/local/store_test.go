@@ -52,55 +52,12 @@ func TestContract(t *testing.T) {
 	})
 }
 
-func seedForRestart(t *testing.T) (*Store, ports.Note) {
-	t.Helper()
-	dir := filepath.Join(t.TempDir(), "notes")
-	note := ports.Note{Owner: "ana", ID: "n1", Title: "kept", Body: "across restarts"}
-	first := openStore(t, dir)
-	mustPut(t, first, note)
-	return openStore(t, dir), note
-}
-
 // A note survives a restart: a second store over the same directory reads what the first wrote. That is the
 // local demo's persistence statement, and only that.
 func TestANoteSurvivesARestart(t *testing.T) {
-	t.Run("owner lookup succeeds", func(t *testing.T) {
-		// Arrange
-		reopened, _ := seedForRestart(t)
-
-		// Act
-		_, err := reopened.Get(context.Background(), "ana", "n1")
-
-		// Assert
-		if err != nil {
-			t.Fatalf("after restart lookup error: got %v; want nil", err)
-		}
-	})
-
-	t.Run("owner reads stored note", func(t *testing.T) {
-		// Arrange
-		reopened, want := seedForRestart(t)
-
-		// Act
-		got, _ := reopened.Get(context.Background(), "ana", "n1")
-
-		// Assert
-		if got != want {
-			t.Fatalf("after restart note: got %+v; want %+v", got, want)
-		}
-	})
-
-	t.Run("another owner gets not found", func(t *testing.T) {
-		// Arrange
-		reopened, _ := seedForRestart(t)
-
-		// Act
-		_, err := reopened.Get(context.Background(), "bob", "n1")
-
-		// Assert
-		if !errors.Is(err, ports.ErrNotFound) {
-			t.Fatalf("another owner after restart: got %v; want %v", err, ports.ErrNotFound)
-		}
+	porttest.RunDurable(t, func(t *testing.T) func() ports.Store {
+		dir := filepath.Join(t.TempDir(), "notes")
+		return func() ports.Store { return openStore(t, dir) }
 	})
 }
 
@@ -431,60 +388,5 @@ func TestPathEndsWithJSONExtensionProperty(t *testing.T) {
 	// Assert
 	if err != nil {
 		t.Fatalf("path extension property failed: %v", err)
-	}
-}
-
-type admissibleNote struct {
-	note ports.Note
-}
-
-func (admissibleNote) Generate(r *rand.Rand, _ int) reflect.Value {
-	title := "t" + randomPathLikeString(r, 24)
-	return reflect.ValueOf(admissibleNote{
-		note: ports.Note{
-			Owner:      randomPathLikeString(r, 16),
-			ID:         randomPathLikeString(r, 16),
-			Title:      title,
-			Body:       randomPathLikeString(r, 32),
-			CreateTime: time.Unix(r.Int63n(2_000_000_000), 0).UTC(),
-		},
-	})
-}
-
-func TestPutAcceptsAdmissibleNoteProperty(t *testing.T) {
-	// Arrange
-	store := openStore(t, filepath.Join(t.TempDir(), "notes"))
-	ctx := context.Background()
-	cfg := &quick.Config{Rand: rand.New(rand.NewSource(1))}
-	property := func(sample admissibleNote) bool {
-		return store.Put(ctx, sample.note) == nil
-	}
-
-	// Act
-	err := quick.Check(property, cfg)
-
-	// Assert
-	if err != nil {
-		t.Fatalf("put admissible note property failed: %v", err)
-	}
-}
-
-func TestPutGetRoundTripPreservesNoteProperty(t *testing.T) {
-	// Arrange
-	store := openStore(t, filepath.Join(t.TempDir(), "notes"))
-	ctx := context.Background()
-	cfg := &quick.Config{Rand: rand.New(rand.NewSource(1))}
-	property := func(sample admissibleNote) bool {
-		_ = store.Put(ctx, sample.note)
-		got, _ := store.Get(ctx, sample.note.Owner, sample.note.ID)
-		return got == sample.note
-	}
-
-	// Act
-	err := quick.Check(property, cfg)
-
-	// Assert
-	if err != nil {
-		t.Fatalf("put/get round-trip property failed: %v", err)
 	}
 }

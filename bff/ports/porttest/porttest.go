@@ -6,7 +6,11 @@ package porttest
 import (
 	"context"
 	"errors"
+	"math/rand"
+	"reflect"
+	"strings"
 	"testing"
+	"testing/quick"
 	"time"
 
 	"example.com/bfftemplate/bff/ports"
@@ -27,9 +31,72 @@ func Run(t *testing.T, open func(t *testing.T) ports.Store) {
 		{"an ended context stops Get", endedContextStopsGet},
 		{"a canceled Put stores no note", canceledPutStoresNoNote},
 		{"owners and ids that look like paths stay separate", pathLikeNames},
+		{"put accepts admissible notes property", putAcceptsAdmissibleNoteProperty},
+		{"put/get round-trip preserves notes property", putGetRoundTripPreservesNoteProperty},
 	} {
 		t.Run(clause.name, func(t *testing.T) { clause.run(t, open) })
 	}
+}
+
+// RunDurable verifies that a note written to one store instance survives reopening a new instance
+// backed by the same storage, and remains isolated from other owners. newStorage must return an opener
+// bound to one fresh backing store whose repeated calls reopen that same store.
+func RunDurable(t *testing.T, newStorage func(t *testing.T) func() ports.Store) {
+	t.Helper()
+	seed := func(t *testing.T) (ports.Store, ports.Note) {
+		t.Helper()
+		open := newStorage(t)
+		note := ports.Note{
+			Owner:      "ana",
+			ID:         "n1",
+			Title:      "kept",
+			Body:       "across a restart",
+			CreateTime: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC),
+		}
+		if err := open().Put(context.Background(), note); err != nil {
+			t.Fatal(err)
+		}
+		return open(), note
+	}
+
+	t.Run("owner lookup succeeds", func(t *testing.T) {
+		// Arrange
+		reopened, _ := seed(t)
+
+		// Act
+		_, err := reopened.Get(context.Background(), "ana", "n1")
+
+		// Assert
+		if err != nil {
+			t.Fatalf("after restart lookup error: got %v; want nil", err)
+		}
+	})
+
+	t.Run("owner reads stored note", func(t *testing.T) {
+		// Arrange
+		reopened, want := seed(t)
+
+		// Act
+		got, _ := reopened.Get(context.Background(), "ana", "n1")
+
+		// Assert
+		if got != want {
+			t.Fatalf("after restart note: got %+v; want %+v", got, want)
+		}
+	})
+
+	t.Run("another owner gets not found", func(t *testing.T) {
+		// Arrange
+		reopened, _ := seed(t)
+
+		// Act
+		_, err := reopened.Get(context.Background(), "bob", "n1")
+
+		// Assert
+		if !errors.Is(err, ports.ErrNotFound) {
+			t.Fatalf("another owner after restart: got %v; want %v", err, ports.ErrNotFound)
+		}
+	})
 }
 
 func readsBack(t *testing.T, open func(t *testing.T) ports.Store) {
@@ -285,4 +352,61 @@ func pathLikeNames(t *testing.T, open func(t *testing.T) ports.Store) {
 			}
 		})
 	}
+}
+
+var noteAlphabet = []rune("abcABC012/\\..%~ \t\n\x00é中")
+
+func randomNoteString(r *rand.Rand, maxLen int) string {
+	n := r.Intn(maxLen + 1)
+	var b strings.Builder
+	for range n {
+		b.WriteRune(noteAlphabet[r.Intn(len(noteAlphabet))])
+	}
+	return b.String()
+}
+
+type admissibleNote struct {
+	note ports.Note
+}
+
+func (admissibleNote) Generate(r *rand.Rand, _ int) reflect.Value {
+	return reflect.ValueOf(admissibleNote{
+		note: ports.Note{
+			Owner:      randomNoteString(r, 16),
+			ID:         randomNoteString(r, 16),
+			Title:      "t" + randomNoteString(r, 24),
+			Body:       randomNoteString(r, 32),
+			CreateTime: time.Unix(r.Int63n(2_000_000_000), 0).UTC(),
+		},
+	})
+}
+
+func checkAdmissibleNoteProperty(t *testing.T, open func(t *testing.T) ports.Store, name string, prop func(context.Context, ports.Store, admissibleNote) bool) {
+	t.Helper()
+	// Arrange
+	store := open(t)
+	ctx := context.Background()
+	cfg := &quick.Config{Rand: rand.New(rand.NewSource(1))}
+
+	// Act
+	err := quick.Check(func(sample admissibleNote) bool { return prop(ctx, store, sample) }, cfg)
+
+	// Assert
+	if err != nil {
+		t.Fatalf("%s property failed: %v", name, err)
+	}
+}
+
+func putAcceptsAdmissibleNoteProperty(t *testing.T, open func(t *testing.T) ports.Store) {
+	checkAdmissibleNoteProperty(t, open, "put admissible note", func(ctx context.Context, store ports.Store, sample admissibleNote) bool {
+		return store.Put(ctx, sample.note) == nil
+	})
+}
+
+func putGetRoundTripPreservesNoteProperty(t *testing.T, open func(t *testing.T) ports.Store) {
+	checkAdmissibleNoteProperty(t, open, "put/get round-trip", func(ctx context.Context, store ports.Store, sample admissibleNote) bool {
+		_ = store.Put(ctx, sample.note)
+		got, _ := store.Get(ctx, sample.note.Owner, sample.note.ID)
+		return got == sample.note
+	})
 }

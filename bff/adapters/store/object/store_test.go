@@ -123,60 +123,12 @@ func TestContract(t *testing.T) {
 	porttest.Run(t, func(t *testing.T) ports.Store { return newBucket(t).open(t) })
 }
 
-func seedForRestart(t *testing.T) (*Store, ports.Note) {
-	t.Helper()
-	b := newBucket(t)
-	note := ports.Note{
-		Owner:      "ana",
-		ID:         "n1",
-		Title:      "kept",
-		Body:       "across a restart",
-		CreateTime: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC),
-	}
-	mustPutObject(t, b.open(t), note)
-	return b.open(t), note
-}
-
 // The hosted persistence statement (spec 012 FR-017): a note survives a restart of the service, because it is in
 // the bucket; the second store reads what the first wrote, and another owner is still refused.
 func TestANoteSurvivesARestart(t *testing.T) {
-	t.Run("owner lookup succeeds", func(t *testing.T) {
-		// Arrange
-		reopened, _ := seedForRestart(t)
-
-		// Act
-		_, err := reopened.Get(context.Background(), "ana", "n1")
-
-		// Assert
-		if err != nil {
-			t.Fatalf("after restart lookup error: got %v; want nil", err)
-		}
-	})
-
-	t.Run("owner reads stored note", func(t *testing.T) {
-		// Arrange
-		reopened, want := seedForRestart(t)
-
-		// Act
-		got, _ := reopened.Get(context.Background(), "ana", "n1")
-
-		// Assert
-		if got != want {
-			t.Fatalf("after restart note: got %+v; want %+v", got, want)
-		}
-	})
-
-	t.Run("another owner gets not found", func(t *testing.T) {
-		// Arrange
-		reopened, _ := seedForRestart(t)
-
-		// Act
-		_, err := reopened.Get(context.Background(), "bob", "n1")
-
-		// Assert
-		if !errors.Is(err, ports.ErrNotFound) {
-			t.Fatalf("another owner after restart: got %v; want %v", err, ports.ErrNotFound)
-		}
+	porttest.RunDurable(t, func(t *testing.T) func() ports.Store {
+		b := newBucket(t)
+		return func() ports.Store { return b.open(t) }
 	})
 }
 
@@ -249,60 +201,6 @@ func TestObjectNameInvariantsProperty(t *testing.T) {
 				t.Fatalf("object name property %q failed: %v", tc.name, err)
 			}
 		})
-	}
-}
-
-type admissibleObjectNote struct {
-	note ports.Note
-}
-
-func (admissibleObjectNote) Generate(r *rand.Rand, _ int) reflect.Value {
-	return reflect.ValueOf(admissibleObjectNote{
-		note: ports.Note{
-			Owner:      randomObjectString(r, 16),
-			ID:         randomObjectString(r, 16),
-			Title:      "t" + randomObjectString(r, 24),
-			Body:       randomObjectString(r, 32),
-			CreateTime: time.Unix(r.Int63n(2_000_000_000), 0).UTC(),
-		},
-	})
-}
-
-func TestPutAcceptsAdmissibleNoteProperty(t *testing.T) {
-	// Arrange
-	store := newBucket(t).open(t)
-	ctx := context.Background()
-	cfg := &quick.Config{Rand: rand.New(rand.NewSource(1))}
-	property := func(sample admissibleObjectNote) bool {
-		return store.Put(ctx, sample.note) == nil
-	}
-
-	// Act
-	err := quick.Check(property, cfg)
-
-	// Assert
-	if err != nil {
-		t.Fatalf("put admissible note property failed: %v", err)
-	}
-}
-
-func TestPutGetRoundTripPreservesNoteProperty(t *testing.T) {
-	// Arrange
-	store := newBucket(t).open(t)
-	ctx := context.Background()
-	cfg := &quick.Config{Rand: rand.New(rand.NewSource(1))}
-	property := func(sample admissibleObjectNote) bool {
-		_ = store.Put(ctx, sample.note)
-		got, _ := store.Get(ctx, sample.note.Owner, sample.note.ID)
-		return got == sample.note
-	}
-
-	// Act
-	err := quick.Check(property, cfg)
-
-	// Assert
-	if err != nil {
-		t.Fatalf("put/get round-trip property failed: %v", err)
 	}
 }
 
@@ -602,44 +500,6 @@ func TestExactPayloadByteLimitsAreAccepted(t *testing.T) {
 			t.Fatalf("token at exact TokenMaxBytes: got %v; want nil", err)
 		}
 	})
-}
-
-func TestAnEndedContextIsReportedAsSuch(t *testing.T) {
-	cases := []struct {
-		name string
-		act  func(ctx context.Context, store *Store) error
-	}{
-		{
-			name: "put",
-			act: func(ctx context.Context, store *Store) error {
-				return store.Put(ctx, ports.Note{Owner: "ana", ID: "n1"})
-			},
-		},
-		{
-			name: "get",
-			act: func(ctx context.Context, store *Store) error {
-				_, err := store.Get(ctx, "ana", "n1")
-				return err
-			},
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			// Arrange
-			store := newBucket(t).open(t)
-			ctx, cancel := context.WithCancel(context.Background())
-			cancel()
-
-			// Act
-			err := tc.act(ctx, store)
-
-			// Assert
-			if !errors.Is(err, context.Canceled) {
-				t.Fatalf("%s with canceled context: got %v; want %v", tc.name, err, context.Canceled)
-			}
-		})
-	}
 }
 
 func TestSettingsAreCheckedByName(t *testing.T) {
