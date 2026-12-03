@@ -675,7 +675,8 @@ if grep -qF 'run-pinned.sh secrets' "$source_root/prek.toml"; then
   fast_outbase="$work/fast-outbase"
   mkdir -p "$fast/src" "$fast/api/a/v1" "$fast/web" "$fast/.github/workflows" \
     "$fast/tools/hooks" "$fast/tools/bootstrap" "$fast/tools/policy" "$fast/tools/speckit" \
-    "$fast/quality/checks/suppression/testdata" "$fast/quality/proto" "$fast_outbase"
+    "$fast/quality/checks/suppression/testdata" "$fast/quality/checks/complexity/cmd/complexity" \
+    "$fast/quality/checks/command" "$fast/quality/proto" "$fast_outbase"
   git -C "$fast" init -q -b main
   cp "$source_root/prek.toml" "$source_root/.gitleaks.toml" "$source_root/.bazelrc" "$source_root/ruff.toml" \
     "$source_root/_typos.toml" "$source_root/MODULE.bazel" "$source_root/package.json" "$fast/"
@@ -684,6 +685,11 @@ if grep -qF 'run-pinned.sh secrets' "$source_root/prek.toml"; then
   cp "$source_root/tools/hooks/run-pinned.sh" "$source_root/tools/hooks/stage.sh" "$fast/tools/hooks/"
   cp "$source_root/tools/policy/workspace_policy.sh" "$source_root/tools/policy/config_policy.sh" \
     "$source_root/tools/policy/bazelrc_policy.sh" "$source_root/tools/policy/bazelrc.allow" "$fast/tools/policy/"
+  printf 'package complexity\n' >"$fast/quality/checks/complexity/complexity.go"
+  printf 'package main\n' >"$fast/quality/checks/complexity/cmd/complexity/main.go"
+  printf 'package command\n' >"$fast/quality/checks/command/command.go"
+  touch "$fast/quality/go.mod" "$fast/quality/go.sum" "$fast/quality/MODULE.bazel" \
+    "$fast/quality/checks/complexity/BUILD.bazel" "$fast/quality/checks/command/BUILD.bazel"
   echo vendored >"$fast/tools/speckit/vendored.txt"
   echo fixture >"$fast/quality/checks/suppression/testdata/fixture.txt"
   (cd "$fast" && sha256sum tools/speckit/vendored.txt >tools/speckit/scaffold.sha256)
@@ -814,6 +820,12 @@ SH
   git -C "$fast" add api/a/v1/bad.proto
   commit "$fast" -q -m 'fast proto lint clean'
   accepted "fast pre-commit accepts valid proto"
+  printf 'syntax = "proto3";\n\npackage wrong;\n\nmessage UntrackedBad {\n  string BadField = 1;\n}\n' >"$fast/api/a/v1/untracked_bad.proto"
+  printf 'syntax = "proto3";\n\npackage a.v1;\n\nmessage GoodStaged {\n  string good_field = 1;\n}\n' >"$fast/api/a/v1/good_staged.proto"
+  git -C "$fast" add api/a/v1/good_staged.proto
+  commit "$fast" -q -m 'fast proto lint ignores untracked'
+  accepted "fast pre-commit ignores untracked invalid proto beside valid staged schema"
+  rm -f "$fast/api/a/v1/untracked_bad.proto"
 
   printf 'export const a = {b:1}\n' >"$fast/web/bad.ts"
   git -C "$fast" add web/bad.ts
@@ -1091,6 +1103,19 @@ YAML
   fi
   sed -i 's/version = "1\.99\.0"/version = "1.27.4"/' "$fast/MODULE.bazel"
   git -C "$fast" add MODULE.bazel
+
+  # Complexity command dependency change forces complexity_bin rebuild despite existing output.
+  : >"$work/fast-builds.log"
+  printf '\nfunc Helper() {}\n' >>"$fast/quality/checks/command/command.go"
+  printf 'package src\n\nfunc CmdBump() int { return 1 }\n' >"$fast/src/cmd_bump.go"
+  git -C "$fast" add quality/checks/command/command.go src/cmd_bump.go
+  commit "$fast" -q -m 'fast complexity command dep bumped'
+  if [[ $rc -eq 0 ]] && grep -qF '@bff_template_quality//checks/complexity:complexity_bin' "$work/fast-builds.log"; then
+    pass "changing quality/checks/command rebuilds existing complexity_bin in output_base"
+  else
+    fail "changing quality/checks/command did not rebuild complexity_bin (rc=$rc)"
+    show
+  fi
 
   # prek version pin matches Bazel-pinned prek.
   pinned_ver="$("$pinned_prek" --version)"

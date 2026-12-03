@@ -163,6 +163,8 @@ compute_pin_digest() {
         "quality/checks/complexity/cmd/complexity/main.go"
         "quality/checks/complexity/complexity.go"
         "quality/checks/complexity/BUILD.bazel"
+        "quality/checks/command/command.go"
+        "quality/checks/command/BUILD.bazel"
         "quality/go.mod"
         "quality/go.sum"
         "quality/MODULE.bazel"
@@ -434,16 +436,20 @@ case "$mode" in
     ;;
   lint-proto)
     [[ -d "$root/api" ]] || exit 0
-    schema_protos="$(cd "$root/api" && find . -name '*.proto' -not -path './testdata/*' -print -quit)"
-    [[ -n "$schema_protos" ]] || exit 0
+    scratch="$(mktemp -d)"
+    trap 'rm -rf "${scratch:?}"' EXIT
+    git -C "$root" ls-files -z -- 'api/*.proto' ':(exclude)api/testdata/**' ':(exclude)api/**/testdata/**' >"$scratch/raw.nul"
+    while IFS= read -r -d '' path; do
+      rel="${path#api/}"
+      if [[ -f "$root/api/$rel" ]]; then printf '%s\0' "$rel"; fi
+    done <"$scratch/raw.nul" >"$scratch/protos.nul"
+    [[ -s "$scratch/protos.nul" ]] || exit 0
     output_base="$(resolve_output_base)"
     buf_bin="$(ensure_tool multitool buf @bff_template_quality//tools:buf "$output_base")"
     validate_proto="$(ensure_tool validate_proto validate.proto @protovalidate_proto//file "$output_base")"
     buf_yaml="$(ensure_tool buf_yaml buf.yaml @bff_template_quality//proto:buf.yaml "$output_base")"
-    scratch="$(mktemp -d)"
-    trap 'rm -rf "${scratch:?}"' EXIT
     mkdir -p "$scratch/new/buf/validate" "$scratch/home"
-    (cd "$root/api" && find . -name '*.proto' -not -path './testdata/*' -print0 | tar -cf - --null -T -) | tar -xf - -C "$scratch/new"
+    (cd "$root/api" && tar -cf - --null -T "$scratch/protos.nul") | tar -xf - -C "$scratch/new"
     cp "$validate_proto" "$scratch/new/buf/validate/validate.proto"
     cp "$buf_yaml" "$scratch/new/buf.yaml"
     chmod -R u+w "$scratch/new"
