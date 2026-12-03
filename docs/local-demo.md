@@ -20,7 +20,7 @@ before anything starts:
 | Field                  | Meaning                                                                                    | Override               |
 | ---------------------- | ------------------------------------------------------------------------------------------ | ---------------------- |
 | `bff_port`, `web_port` | loopback ports for the server and the page; distinct, 1 to 65535                           | `BFF_PORT`, `WEB_PORT` |
-| `store`                | `local`: notes live in `data_dir` until a reset; `memory`: notes live until the demo stops | `BFF_STORE`            |
+| `store`                | `local`: notes live in `data_dir` until a reset; `memory`: notes live until the demo stops (`bff-dev` also supports `--store=grpc --grpc-endpoint` for `bff/testing/grpcstore`) | `BFF_STORE`            |
 | `data_dir`             | the local store's directory, relative to the repository root or absolute                   | `BFF_DATA_DIR`         |
 | `identity`             | `test-identity`, the development identity on loopback: any caller may claim any subject    | none                   |
 | `seed_subject`         | the synthetic subject the demo and its recording use                                       | none                   |

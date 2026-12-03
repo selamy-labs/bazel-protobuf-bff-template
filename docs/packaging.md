@@ -52,9 +52,10 @@ runtime proof and dependency notice with the release hashes. The optional Cloud 
 continues to promote/deploy the published digest without rebuilding and retains exact saved-plan
 and production-approval gates. This source work authorizes no publication or deployment execution.
 
-Current qualification is incomplete. Local source/browser, image-content, embedded-root and
-publication-guard witnesses pass, but the author host's Docker socket admission was refused before
-load/create/run. Actual container CI, full exact-source review and protected delivery remain open.
+`rules_img` packaging (`/bff` + `/web`) and actual-container CI acceptance (`tools/checks/image_runtime.sh`,
+`web/e2e/runtime.spec.mjs` in `.github/workflows/ci.yml` `e2e`) are landed and running on `main`. Local
+hosts without Docker socket admission still require an authorized Linux Docker host to execute
+`image_runtime.sh` locally, and tagged publication/cloud deployment remain behind operator gates.
 The legacy spec012 Pages profile and its historical evidence are preserved. The selected typed
 image profile is `deploy/gcp/inputs/same-origin.inputs.json`: root UI, RPC equal to the exact
 runtime origin, and the existing verifier audience passed as `BFF_SIGNIN_CLIENT_ID`. The legacy

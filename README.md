@@ -11,7 +11,7 @@ separate repository consumes the checks at `quality-v1.0.0` by one pin; hosted G
 **Status: M1 to M8 are implemented and independently accepted at their revisions, locally; M8a's image is built,
 tested and executed independently; the repository is public at `2d0ecf9`, PR #1 (`feat/012-hosted-telemetry-wiring`) passed all 4 hosted GitHub Actions CI jobs (`build-test`, `e2e`, `policy`, `gate`) at `f510f8e` (run `41536411991`) and `e82bc8f` (run `41542211806`) and merged to `main` at `d9f97dd`, while post-merge `main` run `41544265549` passed `build-test` and `e2e` but failed `policy` (`neutrality`) because the GitHub squash-merge commit `d9f97dd` recorded commit metadata outside `tools/release/neutrality.allow` (subsequently repaired and restored green on main at `0254b7a5` via PR #5), and ruleset `main` (`id: 26410174`) is active since `2026-11-03`, requiring pull requests and `build-test`, `e2e`, `policy`, and `gate` (strict). Linux local-demo acceptance (M10 at `30498f4`/`2d0ecf9`) and Linux `file://` second-consumer adoption (M7 at `e982dd7`) are verified locally, while current-revision native macOS local-demo acceptance and native macOS template-adoption evidence remain unverified. The quality baseline (M9) is
 open: the Go complexity, Go and TypeScript duplication, Go dead-code and Python lint gates are enforced from this
-tree's measurements, property tests run for Go and TypeScript, mutation is probed but not bound, Go branch outcomes
+tree's measurements, property tests run for Go and TypeScript, Go mutation floors are enforced across 6 packages (`gremlins`), Go branch outcomes
 are an open blocking gap, and every control is at its measured state in the [baseline](docs/quality/baseline.md).
 The local whole-stack demo (M10) works on Linux, and the production server's telemetry is witnessed locally; the
 hosted example exists only as offline tests and a reviewable plan, nothing is deployed, and no hosted claim is
@@ -39,12 +39,13 @@ change a verdict. It does trust its own caches under `$HOME/.cache`: Bazel does 
 extracted install base.
 
 ```sh
-tools/verify.sh --base=e3b3b348587483ed1da10957766e32615aaabb01
+base="$(git rev-parse main)"
+tools/verify.sh --base="$base"
 ```
 
 `--base` names the policy base: the commit whose evaluator judges this tree's coverage floors and
-suppressions, so a change cannot approve its own weakening. Here it is the first independently reviewed
-checker commit. Naming a commit proves nothing about its review, so name one you trust. Without `--base` the
+suppressions, so a change cannot approve its own weakening. For example, `git rev-parse main` selects
+the current local `main` commit; name one you trust. Without `--base` the
 verifier still runs every other check, then exits 11 and says so. A commit cannot be its own base. See
 [hooks](docs/quality/hooks.md) for the setting a push uses, and [evidence](docs/quality/evidence.md) for what a
 passing run does and does not claim.
@@ -54,7 +55,8 @@ Ubuntu 24.04 with the default AppArmor policy. The preflight prints the fixes. I
 them, opt in to reduced isolation explicitly; the result is labeled `isolation: weakened`:
 
 ```sh
-tools/verify.sh --weak-isolation --base=e3b3b348587483ed1da10957766e32615aaabb01
+base="$(git rev-parse main)"
+tools/verify.sh --weak-isolation --base="$base"
 ```
 
 To bring the whole stack up locally and demo it (the real page, the real server, the generated client), then

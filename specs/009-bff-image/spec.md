@@ -2,7 +2,7 @@
 
 **Feature Branch**: `009-bff-image`
 **Created**: 2026-11-01
-**Status**: Existing rules_oci implementation retained; the rules_img and same-image serving amendment below is specified and not implemented or qualified. Current status is in the [index](../README.md)
+**Status**: Current `rules_img` packaging (`/bff` + `/web` in `bff/cmd/bff/BUILD.bazel`) and actual-container CI acceptance (`tools/checks/image_runtime.sh`, `web/e2e/runtime.spec.mjs` in `.github/workflows/ci.yml` `e2e`) are landed and running on `main`; tagged publication and cloud deployment remain behind operator gates. Current status is in the [index](../README.md)
 **Input**: Goal amendment 2026-11-01: Bazel and rules_oci own application images. Reconcile the Cloud Build image promise, and implement the smallest target with build, structure and startup evidence. Parent: spec 001 FR-034.
 
 ## Historical implementation contract

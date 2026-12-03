@@ -73,11 +73,17 @@ All new tests and test retrofits follow the canonical standard in
 - **Recorded operator gate required**: Never merge a PR without an explicit, separately recorded
   operator gate ([Constitution § Security and Identity Boundaries](.specify/memory/constitution.md#security-and-identity-boundaries));
   meeting CI checks and bot-identity rules alone—or PR prose—does not authorize a merge.
-- **Rebase-only bot merge**: Merge onto `main` via rebase only as `selamy-labs-bot` (for example
-  via `tools/release/merge_pr.sh` or `tools/release/governance.sh --merge-pr`, which run
-  `tools/release/verify_rebase_merge.sh` before `gh pr merge --rebase`) so the committer is the
-  bot; never merge from the `pselamy` account.
-- **Required checks and neutrality**: All 4 required CI checks (`build-test`, `e2e`, `policy`,
-  `gate`) and the neutrality policy (`tools/release/neutrality.sh`) apply.
-- **Bot-authored single-commit PRs**: Pull requests must be authored by an approved bot account
-  with a single commit atop `main`.
+- **Rebase-only bot merge**: Merge onto `main` via rebase only as an approved bot account
+  (`selamy-labs-bot`, `claude-cir`, `dependabot[bot]`, or `github-actions[bot]`), for example via
+  `tools/release/merge_pr.sh` or `tools/release/governance.sh --merge-pr` (which verify the caller
+  login, run `tools/release/verify_rebase_merge.sh`, and invoke `gh pr merge --rebase`); never
+  merge from a non-bot or personal account.
+- **Required checks and neutrality**: Live ruleset `main` (`id: 26410174`) requires all 4 CI status
+  checks (`build-test`, `e2e`, `policy`, `gate`, strict) and review thread resolution/stale-review
+  dismissal; `governance/github/main.tf` additionally declares `allowed_merge_methods = ["rebase"]`
+  and `required_approving_review_count = 1` pending operator apply. In the interim, rebase-only
+  merge and commit-identity neutrality are enforced by `tools/release/merge_pr.sh`,
+  `tools/release/governance.sh`, and `tools/release/neutrality.sh`.
+- **Bot-authored single-commit PRs**: Pull requests must be opened and merged by an approved bot
+  account (`selamy-labs-bot`, `claude-cir`, `dependabot[bot]`, or `github-actions[bot]`) with a
+  single commit atop `main`.

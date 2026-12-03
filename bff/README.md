@@ -13,17 +13,22 @@ contract, and stores notes behind a port.
 
 ## Layout
 
-| Path              | Role                                              |
-| ----------------- | ------------------------------------------------- |
-| `transport`       | Handlers, validation, error mapping, CORS         |
-| `app`             | Use cases, with no transport or generated types   |
-| `ports`           | What the application needs from storage           |
-| `adapters/memory` | In-memory store. Data does not survive a restart. |
-| `identity`        | Authentication boundary                           |
-| `server`          | Wiring, start-up refusal, ready event, shutdown   |
-| `cmd/bff`         | Production binary                                 |
-| `cmd/bff-dev`     | Development binary, `testonly`                    |
-| `testing`         | Test identity and fault injection, `testonly`     |
+| Path                    | Role                                                                 |
+| ----------------------- | -------------------------------------------------------------------- |
+| `transport`             | Handlers, validation, error mapping, CORS                            |
+| `app`                   | Use cases, with no transport or generated types                      |
+| `ports`                 | What the application needs from storage (plus `ports/porttest`)      |
+| `adapters/memory`       | In-memory store. Data does not survive a restart.                    |
+| `adapters/store/local`  | File-backed durable store for the local demo                         |
+| `adapters/store/object` | Managed object-bucket store via JSON API                             |
+| `identity`              | Authentication boundary                                              |
+| `adapters/identity/oidc`| OIDC/JWKS bearer token verifier adapter                              |
+| `telemetry`             | OpenTelemetry trace, metric, and `slog` bridge wiring                |
+| `server`                | Wiring, start-up refusal, ready event, shutdown                      |
+| `cmd/bff`               | Production binary                                                    |
+| `cmd/bff-dev`           | Development binary, `testonly`                                       |
+| `testing`               | Test identity and fault injection, `testonly`                        |
+| `testing/grpcstore`     | Loopback fake Notes gRPC owner and `ports.Store` adapter, `testonly` |
 
 `dependency_rules.tsv` lists the dependency directions, and a test enforces them.
 
@@ -49,10 +54,12 @@ add `SameSite`, CSRF tokens and origin checks.
 
 ## Persistence
 
-The store is the composition's choice: `--store=memory`, the example's bounded store, or `--store=object` with
-`--object-bucket`, one object per note in a managed bucket through the bucket service's JSON API with the
-runtime's own token ([adapters/store/object](adapters/store/object/store.go)). The local demo uses the
-file-backed store through the launcher. Every adapter passes the same contract suite as the memory fake.
+`cmd/bff` selects `--store=memory` or `--store=object` with `--object-bucket` (one object per note
+in a managed bucket via JSON API with the runtime's own token, [adapters/store/object](adapters/store/object/store.go)).
+`cmd/bff-dev` supports `--store=memory`, `--store=local --data-dir`, and `--store=grpc --grpc-endpoint`
+([testing/grpcstore](testing/grpcstore/store.go)). `adapters/memory`, `adapters/store/local`, and
+`adapters/store/object` pass the shared [ports/porttest](ports/porttest/porttest.go) contract suite;
+`testing/grpcstore` runs its own loopback HTTP/2 gRPC test suite (`store_test.go`).
 
 ## Errors
 
