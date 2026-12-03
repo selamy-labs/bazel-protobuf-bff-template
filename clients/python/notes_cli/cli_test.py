@@ -6,122 +6,15 @@ import dataclasses
 import http.server
 import json
 import os
-import signal
 import socket
 import subprocess
 import sys
 import tempfile
 import threading
-import time
 import unittest
-import urllib.error
-import urllib.request
-from collections.abc import Callable
 from pathlib import Path
 
-
-def _required_env(name: str) -> str:
-    value = os.environ.get(name, "")
-    if not value:
-        raise RuntimeError(f"{name} is not set; run this test through bazel test")
-    return value
-
-
-def _free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
-
-
-def _wait_ready(url: str, proc: subprocess.Popen[str], timeout_s: float = 15.0) -> None:
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    deadline = time.monotonic() + timeout_s
-    while time.monotonic() < deadline:
-        if proc.poll() is not None:
-            stdout, stderr = proc.communicate(timeout=2)
-            raise RuntimeError(f"bff-dev exited early ({proc.returncode}):\n{stdout}\n{stderr}")
-        try:
-            with opener.open(url, timeout=0.5):
-                return
-        except urllib.error.HTTPError:
-            return
-        except OSError:
-            time.sleep(0.05)
-    raise TimeoutError(f"bff-dev did not become ready at {url}")
-
-
-class _BffDevInstance:
-    def __init__(
-        self,
-        bff_bin: str,
-        data_dir: Path,
-        port: int,
-        *,
-        cmd: list[str] | None = None,
-    ) -> None:
-        self._bff_bin = bff_bin
-        self._data_dir = data_dir
-        self._cmd = cmd
-        self.port = port
-        self.endpoint = f"http://127.0.0.1:{port}"
-        self._proc: subprocess.Popen[str] | None = None
-
-    def start(
-        self,
-        *,
-        ready_timeout_s: float = 15.0,
-        on_acquire: Callable[[int], None] | None = None,
-    ) -> None:
-        if self._proc is not None:
-            raise RuntimeError("bff-dev instance is already started")
-        argv = self._cmd or [
-            self._bff_bin,
-            f"--addr=127.0.0.1:{self.port}",
-            "--allowed-origin=http://127.0.0.1:4173",
-            "--store=local",
-            f"--data-dir={self._data_dir}",
-        ]
-        proc = subprocess.Popen(
-            argv,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        self._proc = proc
-        if on_acquire is not None:
-            on_acquire(proc.pid)
-        try:
-            _wait_ready(f"{self.endpoint}/", proc, timeout_s=ready_timeout_s)
-        except BaseException:
-            self.stop()
-            raise
-
-    def stop(self, *, term_timeout_s: float = 5.0, kill_timeout_s: float = 5.0) -> None:
-        proc = self._proc
-        if proc is None:
-            return
-        try:
-            if proc.poll() is None:
-                try:
-                    proc.send_signal(signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
-                try:
-                    proc.wait(timeout=term_timeout_s)
-                except subprocess.TimeoutExpired:
-                    try:
-                        proc.kill()
-                    except ProcessLookupError:
-                        pass
-                    proc.wait(timeout=kill_timeout_s)
-            else:
-                proc.wait(timeout=kill_timeout_s)
-        finally:
-            if proc.stdout is not None:
-                proc.stdout.close()
-            if proc.stderr is not None:
-                proc.stderr.close()
-            self._proc = None
+from bff_dev import BffDevInstance, free_port, required_env
 
 
 class _SilentHTTPServer(http.server.ThreadingHTTPServer):
@@ -138,15 +31,15 @@ class _PlannedResponse:
 
 class NotesCliTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.cli_bin = str(Path(_required_env("NOTES_CLI_BIN")).resolve())
-        self.bff_bin = str(Path(_required_env("BFF_DEV_BIN")).resolve())
+        self.cli_bin = str(Path(required_env("NOTES_CLI_BIN")).resolve())
+        self.bff_bin = str(Path(required_env("BFF_DEV_BIN")).resolve())
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.data_dir = Path(self._tmp.name) / "notes-store"
         self.server = self._start_server()
 
-    def _start_server(self) -> _BffDevInstance:
-        instance = _BffDevInstance(self.bff_bin, self.data_dir, _free_port())
+    def _start_server(self) -> BffDevInstance:
+        instance = BffDevInstance(self.bff_bin, self.data_dir, free_port())
         self.addCleanup(instance.stop)
         instance.start()
         return instance
@@ -300,7 +193,7 @@ class NotesCliTest(unittest.TestCase):
         self.assertEqual(unauth.returncode, 1)
         self.assertIn("[unauthenticated]", unauth.stderr)
 
-        closed_port = _free_port()
+        closed_port = free_port()
         unreachable = self._run_cli(
             "get",
             f"--endpoint=http://127.0.0.1:{closed_port}",
@@ -639,10 +532,10 @@ class NotesCliTest(unittest.TestCase):
     def test_failed_start_cleans_up_child_and_stop_is_safe_after_exit(self) -> None:
         # 1. Readiness timeout cleans up a live child that never binds its port.
         acquired_pids: list[int] = []
-        hanging = _BffDevInstance(
+        hanging = BffDevInstance(
             self.bff_bin,
             self.data_dir,
-            _free_port(),
+            free_port(),
             cmd=[sys.executable, "-c", "import time; time.sleep(60)"],
         )
         self.addCleanup(hanging.stop)
@@ -656,10 +549,10 @@ class NotesCliTest(unittest.TestCase):
         hanging.stop()
 
         # 2. Early-exit child cleans up and repeated stop after exit does not raise.
-        exiting = _BffDevInstance(
+        exiting = BffDevInstance(
             self.bff_bin,
             self.data_dir,
-            _free_port(),
+            free_port(),
             cmd=[sys.executable, "-c", "import sys; sys.exit(1)"],
         )
         self.addCleanup(exiting.stop)
@@ -669,7 +562,7 @@ class NotesCliTest(unittest.TestCase):
         exiting.stop()
 
         # 3. Stopping an instance whose child already exited before stop() is safe and bounded.
-        already_exited = _BffDevInstance(self.bff_bin, self.data_dir, _free_port())
+        already_exited = BffDevInstance(self.bff_bin, self.data_dir, free_port())
         proc = subprocess.Popen(
             [sys.executable, "-c", "import sys; sys.exit(0)"],
             stdout=subprocess.PIPE,

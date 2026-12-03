@@ -3,109 +3,17 @@
 from __future__ import annotations
 
 import asyncio
-import os
-import signal
-import socket
 import subprocess
 import tempfile
 import threading
-import time
 import unittest
-import urllib.error
-import urllib.request
 from pathlib import Path
 
 import notes_tui_app
+from bff_dev import BffDevInstance, free_port, required_env
 from google.protobuf import timestamp_pb2
 from template.notes.v1 import notes_connect, notes_pb2
 from textual.widgets import Button, Input, Static
-
-
-def _required_env(name: str) -> str:
-    value = os.environ.get(name, "")
-    if not value:
-        raise RuntimeError(f"{name} is not set; run this test through bazel test")
-    return value
-
-
-def _free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
-
-
-def _wait_ready(url: str, proc: subprocess.Popen[str], timeout_s: float = 15.0) -> None:
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    deadline = time.monotonic() + timeout_s
-    while time.monotonic() < deadline:
-        if proc.poll() is not None:
-            stdout, stderr = proc.communicate(timeout=2)
-            raise RuntimeError(f"bff-dev exited early ({proc.returncode}):\n{stdout}\n{stderr}")
-        try:
-            with opener.open(url, timeout=0.5):
-                return
-        except urllib.error.HTTPError:
-            return
-        except OSError:
-            time.sleep(0.05)
-    raise TimeoutError(f"bff-dev did not become ready at {url}")
-
-
-class _BffDevInstance:
-    def __init__(self, bff_bin: str, data_dir: Path, port: int) -> None:
-        self._bff_bin = bff_bin
-        self._data_dir = data_dir
-        self.port = port
-        self.endpoint = f"http://127.0.0.1:{port}"
-        self._proc: subprocess.Popen[str] | None = None
-
-    def start(self, *, ready_timeout_s: float = 15.0) -> None:
-        argv = [
-            self._bff_bin,
-            f"--addr=127.0.0.1:{self.port}",
-            "--allowed-origin=http://127.0.0.1:4173",
-            "--store=local",
-            f"--data-dir={self._data_dir}",
-        ]
-        proc = subprocess.Popen(
-            argv,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        self._proc = proc
-        try:
-            _wait_ready(f"{self.endpoint}/", proc, timeout_s=ready_timeout_s)
-        except BaseException:
-            self.stop()
-            raise
-
-    def stop(self) -> None:
-        proc = self._proc
-        if proc is None:
-            return
-        try:
-            if proc.poll() is None:
-                try:
-                    proc.send_signal(signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
-                try:
-                    proc.wait(timeout=5.0)
-                except subprocess.TimeoutExpired:
-                    try:
-                        proc.kill()
-                    except ProcessLookupError:
-                        pass
-                    proc.wait(timeout=5.0)
-            else:
-                proc.wait(timeout=5.0)
-        finally:
-            if proc.stdout is not None:
-                proc.stdout.close()
-            if proc.stderr is not None:
-                proc.stderr.close()
-            self._proc = None
 
 
 class _FakeNotesReader:
@@ -426,10 +334,10 @@ class NotesTuiPilotTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(_widget_text(app, "#error-panel"), "")
 
     async def test_live_bff_dev_real_service_read_and_errors(self) -> None:
-        bff_bin = str(Path(_required_env("BFF_DEV_BIN")).resolve())
+        bff_bin = str(Path(required_env("BFF_DEV_BIN")).resolve())
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        server = _BffDevInstance(bff_bin, Path(tmp.name) / "notes-store", _free_port())
+        server = BffDevInstance(bff_bin, Path(tmp.name) / "notes-store", free_port())
         self.addCleanup(server.stop)
         server.start()
 
@@ -517,7 +425,7 @@ class NotesTuiPilotTest(unittest.IsolatedAsyncioTestCase):
 
 class NotesTuiBinaryCliFlagsTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.tui_bin = str(Path(_required_env("NOTES_TUI_BIN")).resolve())
+        self.tui_bin = str(Path(required_env("NOTES_TUI_BIN")).resolve())
 
     def _run_tui(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
