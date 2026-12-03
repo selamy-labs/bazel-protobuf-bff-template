@@ -64,9 +64,9 @@ Bypass is real, and these commands really do skip the check:
 | `SKIP=pre-commit git commit`, `SKIP=pre-push git push` | prek skips that hook |
 | `PREK_SKIP=pre-commit git commit` | The same, by prek's own name |
 
-`tools/verify.sh` still judges the result, and the fixtures show it catching a bypassed secret. Without
-hosted CI, nothing runs that verifier for you. Hosted CI is not active in this repository until an
-operator opens it.
+`tools/verify.sh` still judges the result, and the fixtures show it catching a bypassed secret. Hosted GitHub
+Actions CI runs `tools/verify.sh` across `build-test`, `e2e`, `policy`, and `gate` on pull requests and `main`,
+enforced by ruleset `main` (`id: 26410174`).
 
 ## Limits
 

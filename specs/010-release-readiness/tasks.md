@@ -37,7 +37,7 @@
 **Independent Test**: after the fetch phase, `tofu fmt -check`, `validate` and `test` pass with no network and no credentials.
 
 - [x] T010 [US3] Write `governance/github/`: one target, fresh isolated state, no imports, the ruleset disabled behind an activation input, pinned tools, and mock tests of owner, name and resource graph. A second target, an import block, another owner or name, or a changed graph fails a test
-- [x] T011 [US3] Add the fetch-then-offline script `governance/github/offline.sh` and bind it as an opt-in registry stage, never in a required CI leg
+- [x] T011 [US3] Add the offline governance script `tools/release/governance.sh` and enroll `//:governance_test` in `tools/checks/required_tests.txt` (`build-test`; see T011 note below)
 
 ## Phase 5: User Story 4 - The first hosted run is planned (Priority: P2)
 

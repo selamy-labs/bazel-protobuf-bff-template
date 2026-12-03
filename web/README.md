@@ -9,21 +9,27 @@ This is the browser client: one form and one lookup that call the BFF through th
 - [client/errors.ts](client/errors.ts) maps each contract error to what the page shows.
 - [client/lifecycle.ts](client/lifecycle.ts) keeps one request in flight: a newer one cancels the older, and a
   superseded result is ignored.
-- [e2e/notes.spec.mjs](e2e/notes.spec.mjs) lists every scenario, run in a real browser.
-- [e2e/signin.spec.mjs](e2e/signin.spec.mjs) runs the production bundle and the production server against a
-  local issuer ([e2e/issuer.mjs](e2e/issuer.mjs)): the sign-in and the verified calls.
+- [e2e/notes.spec.mjs](e2e/notes.spec.mjs) lists core Notes browser scenarios, run in a real browser.
+- [e2e/signin.spec.mjs](e2e/signin.spec.mjs) runs the production bundle and production server against a
+  local issuer ([e2e/issuer.mjs](e2e/issuer.mjs)): sign-in and verified calls.
+- Additional Playwright specs in `e2e/`: [hosted.spec.mjs](e2e/hosted.spec.mjs) (base-path/cross-origin),
+  [local-stack.spec.mjs](e2e/local-stack.spec.mjs) (whole-stack `tools/dev` restart/reset),
+  [single-origin.spec.mjs](e2e/single-origin.spec.mjs) and [runtime.spec.mjs](e2e/runtime.spec.mjs)
+  (same-origin production composition and actual-container CI acceptance),
+  [cli-web-roundtrip.spec.mjs](e2e/cli-web-roundtrip.spec.mjs) (Python CLI ↔ browser round-trip), and
+  [grpc-save-reopen.spec.mjs](e2e/grpc-save-reopen.spec.mjs) (fake Notes gRPC owner save/reopen).
 - [../docs/web-video-evidence.md](../docs/web-video-evidence.md) documents the single-command Playwright video
   evidence recipe (`tools/checks/web_video_evidence.sh`), the conforming stateful Connect fake, and the boundary
   between deterministic UI evidence and hosted acceptance.
 
 ## Layout
 
-| Path     | Role                                                                                       |
-| -------- | ------------------------------------------------------------------------------------------ |
-| `client` | Generated-client transport, credential source, error mapping                               |
-| `app`    | React page and the two web builds                                                          |
-| `serve`  | Static server for local use and tests, under a required base path, including `config.json` |
-| `e2e`    | Playwright specs and the broken-mapping witness                                            |
+| Path     | Role                                                                                                           |
+| -------- | -------------------------------------------------------------------------------------------------------------- |
+| `client` | Generated-client transport, credential source, error mapping                                                   |
+| `app`    | React page and the two web builds                                                                              |
+| `serve`  | Static server for local use and tests, under a required base path, including `config.json`                     |
+| `e2e`    | Playwright specs, `smoke.mjs`, broken-mapping witness (`defect.mjs`), and harness/fake unit tests (`*.test.mjs`) |
 
 ## Run it
 

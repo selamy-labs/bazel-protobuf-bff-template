@@ -2,8 +2,10 @@
 
 What happens, in order, when this repository leaves its local-only state. Every step marked **gate** is an
 operator's action outside this repository, recorded in the external release packet. Nothing here is
-automated. The repository is public since 2026-11-02 and `main` holds `2d0ecf9`, so steps 3 and 4 have happened;
-that each gate was recorded is the packet's to say, not this page's, and no step from 6 on has been evidenced.
+automated. The repository has been public since 2026-11-02; hosted CI has recorded green gates on PRs
+and `main`, and ruleset `main` (`id: 26410174`) is active (steps 3–7, with commit-metadata rules in
+`governance/github/main.tf` still pending reviewed apply while `tools/release/neutrality.sh` enforces
+them in CI). Step 8 (tagged pre-release / package publication) remains pending behind an operator gate.
 
 | Step           | Who                                  | What                                                                                                                                                                                                                                                                                                                                                                                                    | Proof                                                                                       |
 | -------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
