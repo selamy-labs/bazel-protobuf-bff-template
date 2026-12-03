@@ -125,6 +125,31 @@ chmod +x "$repo/e2e_fixture/value_test.sh"
 echo good >"$repo/e2e_fixture/value.txt"
 : >"$repo/e2e_fixture/slow.txt"
 
+cat >"$repo/prek.toml" <<'TOML'
+[[repos]]
+repo = "local"
+
+[[repos.hooks]]
+id = "pre-commit"
+name = "staged content"
+language = "system"
+entry = "tools/hooks/stage.sh pre-commit --bazel=tools/bootstrap/bazel.sh"
+pass_filenames = false
+always_run = true
+require_serial = true
+stages = ["pre-commit"]
+
+[[repos.hooks]]
+id = "pre-push"
+name = "the pushed commit"
+language = "system"
+entry = "tools/hooks/stage.sh pre-push --bazel=tools/bootstrap/bazel.sh"
+pass_filenames = false
+always_run = true
+require_serial = true
+stages = ["pre-push"]
+TOML
+
 git init -q -b main "$repo"
 in_repo add -A
 in_repo commit -q --no-verify -m base
@@ -360,3 +385,63 @@ NATIVE
 }
 
 native_cold_survival
+
+# 7. Real repository prek.toml + run-pinned.sh under real Bazel: fast pre-commit parity and pin-change refusal.
+fast_real_bazel() {
+  cp "$root/prek.toml" "$repo/prek.toml"
+  in_repo add prek.toml
+  in_repo commit -q --no-verify -m 'restore repository prek.toml'
+  step in_checkout tools/bootstrap/bazel.sh run --noshow_progress "${flags[@]}" //tools/hooks:install "${install_flags[@]}"
+  [[ $rc -eq 0 ]] || die "installing repository prek.toml hooks failed"
+
+  # Proto lint, TypeScript formatting, and suppression detection run on ordinary commits.
+  mkdir -p "$repo/api/e2e_bad/v1"
+  printf 'syntax = "proto3";\n\npackage wrong;\n\nmessage Bad {\n  string BadField = 1;\n}\n' >"$repo/api/e2e_bad/v1/bad.proto"
+  in_repo add api/e2e_bad/v1/bad.proto
+  step in_repo commit -q -m 'e2e proto lint defect'
+  [[ $rc -ne 0 ]] || die "repository prek.toml accepted a proto lint defect"
+  needs "lint-proto"
+  in_repo rm -q --cached api/e2e_bad/v1/bad.proto
+  rm -rf "${repo:?}/api/e2e_bad"
+
+  printf 'export const e2eBad = {a:1}\n' >"$repo/e2e_fixture/bad.ts"
+  in_repo add e2e_fixture/bad.ts
+  step in_repo commit -q -m 'e2e prettier defect'
+  [[ $rc -ne 0 ]] || die "repository prek.toml accepted unformatted TypeScript"
+  needs "format-ts"
+  printf 'export const e2eBad = { a: 1 };\n' >"$repo/e2e_fixture/bad.ts"
+  in_repo add e2e_fixture/bad.ts
+  step in_repo commit -q -m 'e2e prettier clean'
+  [[ $rc -eq 0 ]] || die "repository prek.toml rejected formatted TypeScript"
+
+  printf 'package e2e_fixture\n\nvar x = 1 //%s\n' "nolint" >"$repo/e2e_fixture/suppressed.go"
+  in_repo add e2e_fixture/suppressed.go
+  step in_repo commit -q -m 'e2e suppression defect'
+  [[ $rc -ne 0 ]] || die "repository prek.toml accepted a banned suppression"
+  needs "suppression-ban"
+  in_repo rm -q --cached e2e_fixture/suppressed.go
+  rm -f "${repo:?}/e2e_fixture/suppressed.go"
+
+  # Pin-change freshness with real Bazel: changing a tool pin refuses the previously built executable in output_base.
+  printf 'def clean_py() -> int:\n    return 1\n' >"$repo/e2e_fixture/clean.py"
+  in_repo add e2e_fixture/clean.py
+  step in_repo commit -q -m 'e2e python clean'
+  [[ $rc -eq 0 ]] || die "clean python commit failed before pin check"
+
+  cp "$repo/quality/multitool.lock.json" "$work/multitool.lock.clean"
+  ruff_ver="$("$YQ" -r '.ruff.binaries[0].url' "$repo/quality/multitool.lock.json" | sed -nE 's|.*/download/v?([^/]+)/.*|\1|p')"
+  [[ -n "$ruff_ver" ]] || die "could not read ruff version from multitool.lock.json"
+  sed -i "s|/download/${ruff_ver}/|/download/9.9.9/|g" "$repo/quality/multitool.lock.json"
+  printf 'def clean_py2() -> int:\n    return 2\n' >"$repo/e2e_fixture/clean.py"
+  in_repo add quality/multitool.lock.json e2e_fixture/clean.py
+  step in_repo commit -q -m 'e2e stale ruff after pin change'
+  [[ $rc -ne 0 ]] || die "run-pinned reused stale ruff after multitool pin change"
+  needs "pinned ruff version does not match repository pin"
+  cp "$work/multitool.lock.clean" "$repo/quality/multitool.lock.json"
+  in_repo add quality/multitool.lock.json
+  step in_repo commit -q -m 'e2e restored ruff pin'
+  [[ $rc -eq 0 ]] || die "commit failed after restoring ruff pin"
+  echo "ok   hook-e2e real prek.toml parity and pin-change refusal"
+}
+
+fast_real_bazel

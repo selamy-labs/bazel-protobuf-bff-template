@@ -511,14 +511,31 @@ func startProcess(t *testing.T, args ...string) *exec.Cmd {
 	return command
 }
 
+func startFakeServer(t *testing.T, readyPath, outputBase string) *exec.Cmd {
+	t.Helper()
+	// Wait until the child runs shell code so /proc/<pid>/cmdline is populated past execve.
+	script := `printf ready >"$1.tmp" && mv "$1.tmp" "$1" && while :; do sleep 0.05; done`
+	command := startProcess(t, "sh", "-c", script, "sh", readyPath, "--output_base="+outputBase)
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if _, err := os.Stat(readyPath); err == nil {
+			return command
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("fake server %d never became ready", command.Process.Pid)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 func TestServerStopRequiresExactIdentity(t *testing.T) {
 	base := t.TempDir()
 	pidfile := filepath.Join(base, "server", "server.pid.txt")
 	if err := os.MkdirAll(filepath.Dir(pidfile), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	loop := "while :; do sleep 0.05; done"
-	bystander := startProcess(t, "sh", "-c", loop, "--output_base="+base+"-other")
+	readyDir := t.TempDir()
+	bystander := startFakeServer(t, filepath.Join(readyDir, "bystander.ready"), base+"-other")
 	if err := os.WriteFile(pidfile, []byte(strconv.Itoa(bystander.Process.Pid)), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -529,7 +546,7 @@ func TestServerStopRequiresExactIdentity(t *testing.T) {
 		t.Fatal("the bystander was signaled on the word of a PID file")
 	}
 
-	owned := startProcess(t, "sh", "-c", loop, "--output_base="+base)
+	owned := startFakeServer(t, filepath.Join(readyDir, "owned.ready"), base)
 	done := make(chan error, 1)
 	go func() { done <- owned.Wait() }()
 	if err := os.WriteFile(pidfile, []byte(strconv.Itoa(owned.Process.Pid)), 0o644); err != nil {

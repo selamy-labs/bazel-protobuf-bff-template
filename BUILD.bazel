@@ -28,10 +28,19 @@ exports_files(
 
 exports_files(
     [
+        ".bazelrc",
         ".gitleaks.toml",
+        ".prek-version",
+        "MODULE.bazel",
         "_typos.toml",
         "docs/quality/hooks.md",
+        "package.json",
         "prek.toml",
+        "ruff.toml",
+        "tools/policy/bazelrc.allow",
+        "tools/policy/bazelrc_policy.sh",
+        "tools/policy/config_policy.sh",
+        "tools/policy/workspace_policy.sh",
     ],
     visibility = ["//tools/hooks:__pkg__"],
 )

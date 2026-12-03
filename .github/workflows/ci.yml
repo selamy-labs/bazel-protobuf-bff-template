@@ -167,10 +167,31 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  prek:
+    name: prek
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the exact revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The schema check reads its baseline from Git history, so a shallow clone fails it.
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Allow unprivileged user namespaces on this disposable runner
+        # Ubuntu 24.04 restricts them via AppArmor, which disables Bazel's linux-sandbox
+        # (specs/002-hermetic-skeleton research R2). The verifier's preflight then proves isolation.
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Build pinned hook tools
+        run: tools/bootstrap/bazel.sh build //:prettier @bff_template_quality//checks/complexity:complexity_bin @bff_template_quality//checks/suppression:suppression-ban @bff_template_quality//proto:buf.yaml @bff_template_quality//tools:actionlint @bff_template_quality//tools:buf @bff_template_quality//tools:buildifier @bff_template_quality//tools:gitleaks @bff_template_quality//tools:prek @bff_template_quality//tools:ruff @bff_template_quality//tools:shellcheck @bff_template_quality//tools:typos @bff_template_quality//tools:zizmor @go_sdk//:bin/gofmt @protovalidate_proto//file
+      - name: Run prek
+        run: bazel-bin/external/rules_multitool++multitool+multitool/tools/prek/prek run --all-files
+
   gate:
     name: gate
     if: always()
-    needs: [build-test, e2e, policy]
+    needs: [build-test, e2e, policy, prek]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
@@ -178,7 +199,7 @@ jobs:
       - name: Require every job to succeed
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
-          EXPECTED_LEGS: "3"
+          EXPECTED_LEGS: "4"
         run: |
           count=0
           for result in $RESULTS; do

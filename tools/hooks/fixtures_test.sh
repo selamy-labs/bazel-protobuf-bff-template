@@ -19,11 +19,39 @@ install="$PWD/${INSTALL:?}"
 tools=()
 pinned_prek=""
 yq=""
+tool_actionlint=""
+tool_buf=""
+tool_buf_yaml=""
+tool_buildifier=""
+tool_complexity=""
+tool_gitleaks=""
+tool_gofmt=""
+tool_prettier=""
+tool_ruff=""
+tool_shellcheck=""
+tool_suppression=""
+tool_typos=""
+tool_validate_proto=""
+tool_zizmor=""
 for pair in "$@"; do
   tools+=("--tool=${pair%%=*}=$PWD/${pair#*=}")
   case "${pair%%=*}" in
+    ACTIONLINT) tool_actionlint="$PWD/${pair#*=}" ;;
+    BUF) tool_buf="$PWD/${pair#*=}" ;;
+    BUF_CONFIG_FILE) tool_buf_yaml="$PWD/${pair#*=}" ;;
+    BUILDIFIER) tool_buildifier="$PWD/${pair#*=}" ;;
+    COMPLEXITY) tool_complexity="$PWD/${pair#*=}" ;;
+    GITLEAKS) tool_gitleaks="$PWD/${pair#*=}" ;;
+    GOFMT) tool_gofmt="$PWD/${pair#*=}" ;;
     PREK) pinned_prek="$PWD/${pair#*=}" ;;
+    PRETTIER) tool_prettier="$PWD/${pair#*=}" ;;
+    RUFF) tool_ruff="$PWD/${pair#*=}" ;;
+    SHELLCHECK) tool_shellcheck="$PWD/${pair#*=}" ;;
+    SUPPRESSION) tool_suppression="$PWD/${pair#*=}" ;;
+    TYPOS) tool_typos="$PWD/${pair#*=}" ;;
+    VALIDATE_PROTO_FILE) tool_validate_proto="$PWD/${pair#*=}" ;;
     YQ) yq="$PWD/${pair#*=}" ;;
+    ZIZMOR) tool_zizmor="$PWD/${pair#*=}" ;;
   esac
 done
 work="$(mktemp -d)"
@@ -48,7 +76,31 @@ new_repo() {
     "$dir/quality/checks/suppression/testdata"
   # Only this directory counts: the test's temporary directory may sit inside another repository.
   if [[ ! -e "$dir/.git" ]]; then git -C "$dir" init -q -b main; fi
-  cp "$source_root/prek.toml" "$source_root/.gitleaks.toml" "$source_root/_typos.toml" "$dir/"
+  cp "$source_root/.gitleaks.toml" "$source_root/_typos.toml" "$dir/"
+  cat >"$dir/prek.toml" <<'TOML'
+[[repos]]
+repo = "local"
+
+[[repos.hooks]]
+id = "pre-commit"
+name = "staged content"
+language = "system"
+entry = "tools/hooks/stage.sh pre-commit --bazel=tools/bootstrap/bazel.sh"
+pass_filenames = false
+always_run = true
+require_serial = true
+stages = ["pre-commit"]
+
+[[repos.hooks]]
+id = "pre-push"
+name = "the pushed commit"
+language = "system"
+entry = "tools/hooks/stage.sh pre-push --bazel=tools/bootstrap/bazel.sh"
+pass_filenames = false
+always_run = true
+require_serial = true
+stages = ["pre-push"]
+TOML
   cp "$source_root/tools/hooks/stage.sh" "$dir/tools/hooks/"
   # The complexity budgets and mutation floors are policy inputs the checks read from the snapshot (spec 011 FR-004).
   cp "$(dirname "$registry")/complexity_budgets.json" "$(dirname "$registry")/mutation_floors.json" "$(dirname "$registry")/mutation_equivalents.json" "$dir/quality/"
@@ -94,6 +146,11 @@ state_of() { # state_of <receipt> <check>: the check's recorded result
 }
 
 # --- Installation: a foreign hook, and a second install.
+if "$pinned_prek" validate-config "$source_root/prek.toml" >/dev/null 2>&1; then
+  pass "repository prek.toml validates"
+else
+  fail "repository prek.toml failed validation"
+fi
 r="$work/repo with spaces"
 mkdir -p "$r"
 git -C "$r" init -q -b main
@@ -558,6 +615,491 @@ git -C "$p" add prek.toml
 git -C "$p" commit -q --no-verify -m 'changes policy'
 push "$p" -q origin main
 if grep -qF 'escalated to full' "$work/out"; then pass "a policy change escalates the push"; else fail "a policy change did not escalate"; show; fi
+
+# --- Repository prek.toml + run-pinned.sh: staged secret scan, non-mutating whitespace/EOF, pre-commit parity, pin freshness.
+if grep -qF 'run-pinned.sh secrets' "$source_root/prek.toml"; then
+  # Every STAGE_PRE_COMMIT check registered in the repository must be active on pre-commit in prek.toml (not manual-only).
+  pre_commit_ids="$(
+    awk '
+      BEGIN { phase = 0 }
+      FNR == 1 { phase++ }
+      phase == 1 {
+        if (/^checks \{/) { in_block = 1; block_id = ""; stages_line = ""; next }
+        if (in_block && /^  id: "/) { s = $0; sub(/^  id: "/, "", s); sub(/".*/, "", s); block_id = s }
+        if (in_block && /^  stages:/) { stages_line = $0 }
+        if (in_block && /^\}/) {
+          if (block_id != "" && stages_line ~ /STAGE_PRE_COMMIT/) cat_pre[block_id] = 1
+          in_block = 0
+        }
+      }
+      phase == 2 {
+        if (/^rules \{/) { in_rule = 1; rule_id = "" }
+        if (in_rule && /id: "/) { s = $0; sub(/.*id: "/, "", s); sub(/".*/, "", s); rule_id = s }
+        if (in_rule && /\}/) {
+          if (rule_id != "" && cat_pre[rule_id]) print rule_id
+          in_rule = 0
+        }
+        if (/^checks \{/) { in_block = 1; block_id = ""; stages_line = ""; next }
+        if (in_block && /^  id: "/) { s = $0; sub(/^  id: "/, "", s); sub(/".*/, "", s); block_id = s }
+        if (in_block && /^  stages:/) { stages_line = $0 }
+        if (in_block && /^\}/) {
+          if (block_id != "" && stages_line ~ /STAGE_PRE_COMMIT/) print block_id
+          in_block = 0
+        }
+      }
+    ' "$catalog" "$registry" | sort -u
+  )"
+  [[ -n "$pre_commit_ids" ]] || fail "could not extract STAGE_PRE_COMMIT check ids from registry"
+  while IFS= read -r cid; do
+    [[ -n "$cid" ]] || continue
+    if awk -v target="$cid" '
+      /^\[\[repos\.hooks\]\]/ { in_hook = 1; id = ""; stages = ""; next }
+      in_hook && /^id = "/ { id = $0; sub(/^id = "/, "", id); sub(/".*/, "", id) }
+      in_hook && /^stages = / { stages = $0 }
+      in_hook && (/^$/ || /^\[/) {
+        if (id == target && stages ~ /"pre-commit"/) found = 1
+        if (/^\[/) { in_hook = (/^\[\[repos\.hooks\]\]/ ? 1 : 0); id = ""; stages = "" }
+      }
+      END {
+        if (in_hook && id == target && stages ~ /"pre-commit"/) found = 1
+        exit(found ? 0 : 1)
+      }
+    ' "$source_root/prek.toml"; then
+      pass "prek.toml enables registry STAGE_PRE_COMMIT check: $cid"
+    else
+      fail "prek.toml is missing pre-commit hook for registry STAGE_PRE_COMMIT check: $cid"
+    fi
+  done <<<"$pre_commit_ids"
+
+  fast="$work/fast"
+  fast_outbase="$work/fast-outbase"
+  mkdir -p "$fast/src" "$fast/api/a/v1" "$fast/web" "$fast/.github/workflows" \
+    "$fast/tools/hooks" "$fast/tools/bootstrap" "$fast/tools/policy" "$fast/tools/speckit" \
+    "$fast/quality/checks/suppression/testdata" "$fast/quality/proto" "$fast_outbase"
+  git -C "$fast" init -q -b main
+  cp "$source_root/prek.toml" "$source_root/.gitleaks.toml" "$source_root/.bazelrc" "$source_root/ruff.toml" \
+    "$source_root/_typos.toml" "$source_root/MODULE.bazel" "$source_root/package.json" "$fast/"
+  cp "$(dirname "$registry")/multitool.lock.json" "$(dirname "$registry")/complexity_budgets.json" "$fast/quality/"
+  cp "$tool_buf_yaml" "$fast/quality/proto/buf.yaml"
+  cp "$source_root/tools/hooks/run-pinned.sh" "$source_root/tools/hooks/stage.sh" "$fast/tools/hooks/"
+  cp "$source_root/tools/policy/workspace_policy.sh" "$source_root/tools/policy/config_policy.sh" \
+    "$source_root/tools/policy/bazelrc_policy.sh" "$source_root/tools/policy/bazelrc.allow" "$fast/tools/policy/"
+  echo vendored >"$fast/tools/speckit/vendored.txt"
+  echo fixture >"$fast/quality/checks/suppression/testdata/fixture.txt"
+  (cd "$fast" && sha256sum tools/speckit/vendored.txt >tools/speckit/scaffold.sha256)
+  (cd "$fast" && sha256sum quality/checks/suppression/testdata/fixture.txt >quality/checks/suppression/testdata/fixtures.sha256)
+  cat >"$fast/tools/bootstrap/bazel.sh" <<SH
+#!/usr/bin/env bash
+set -euo pipefail
+outbase="$fast_outbase"
+case "\${1:-}" in
+  info)
+    if [[ "\${2:-}" == output_base ]]; then echo "\$outbase"; exit 0; fi
+    ;;
+  build)
+    printf '%s\n' "\$*" >>"$work/fast-builds.log"
+    if [[ -e "$fast/BUILD_FAIL" ]]; then echo "simulated bazel build failure" >&2; exit 1; fi
+    for arg in "\$@"; do
+      case "\$arg" in
+        @go_sdk//:bin/gofmt)
+          mkdir -p "\$outbase/external/rules_go++go_sdk+go_sdk/bin"
+          ln -sf "$tool_gofmt" "\$outbase/external/rules_go++go_sdk+go_sdk/bin/gofmt"
+          ;;
+        @bff_template_quality//tools:ruff)
+          ruff_dest="\$outbase/execroot/_main/bazel-out/k8-fastbuild/bin/external/rules_multitool++multitool+multitool/tools/ruff/ruff"
+          mkdir -p "\$(dirname "\$ruff_dest")"
+          rm -f "\$ruff_dest"
+          if [[ -f "$fast/RUFF_VERSION_OVERRIDE" ]]; then
+            ver="\$(<"$fast/RUFF_VERSION_OVERRIDE")"
+            printf '#!/usr/bin/env bash\nif [[ "\${1:-}" == --version ]]; then echo "ruff %s"; exit 0; fi\nexec %q "\$@"\n' "\$ver" "$tool_ruff" >"\$ruff_dest"
+            chmod +x "\$ruff_dest"
+          else
+            ln -sf "$tool_ruff" "\$ruff_dest"
+          fi
+          ;;
+        @bff_template_quality//tools:buf)
+          mkdir -p "\$outbase/execroot/_main/bazel-out/k8-fastbuild/bin/external/rules_multitool++multitool+multitool/tools/buf"
+          ln -sf "$tool_buf" "\$outbase/execroot/_main/bazel-out/k8-fastbuild/bin/external/rules_multitool++multitool+multitool/tools/buf/buf"
+          ;;
+        @bff_template_quality//tools:gitleaks)
+          mkdir -p "\$outbase/execroot/_main/bazel-out/k8-fastbuild/bin/external/rules_multitool++multitool+multitool/tools/gitleaks"
+          ln -sf "$tool_gitleaks" "\$outbase/execroot/_main/bazel-out/k8-fastbuild/bin/external/rules_multitool++multitool+multitool/tools/gitleaks/gitleaks"
+          ;;
+        @bff_template_quality//tools:typos)
+          mkdir -p "\$outbase/execroot/_main/bazel-out/k8-fastbuild/bin/external/rules_multitool++multitool+multitool/tools/typos"
+          ln -sf "$tool_typos" "\$outbase/execroot/_main/bazel-out/k8-fastbuild/bin/external/rules_multitool++multitool+multitool/tools/typos/typos"
+          ;;
+        @bff_template_quality//tools:buildifier)
+          mkdir -p "\$outbase/execroot/_main/bazel-out/k8-fastbuild/bin/external/rules_multitool++multitool+multitool/tools/buildifier"
+          ln -sf "$tool_buildifier" "\$outbase/execroot/_main/bazel-out/k8-fastbuild/bin/external/rules_multitool++multitool+multitool/tools/buildifier/buildifier"
+          ;;
+        @bff_template_quality//tools:shellcheck)
+          mkdir -p "\$outbase/execroot/_main/bazel-out/k8-fastbuild/bin/external/rules_multitool++multitool+multitool/tools/shellcheck"
+          ln -sf "$tool_shellcheck" "\$outbase/execroot/_main/bazel-out/k8-fastbuild/bin/external/rules_multitool++multitool+multitool/tools/shellcheck/shellcheck"
+          ;;
+        @bff_template_quality//tools:actionlint)
+          mkdir -p "\$outbase/execroot/_main/bazel-out/k8-fastbuild/bin/external/rules_multitool++multitool+multitool/tools/actionlint"
+          ln -sf "$tool_actionlint" "\$outbase/execroot/_main/bazel-out/k8-fastbuild/bin/external/rules_multitool++multitool+multitool/tools/actionlint/actionlint"
+          ;;
+        @bff_template_quality//tools:zizmor)
+          mkdir -p "\$outbase/execroot/_main/bazel-out/k8-fastbuild/bin/external/rules_multitool++multitool+multitool/tools/zizmor"
+          ln -sf "$tool_zizmor" "\$outbase/execroot/_main/bazel-out/k8-fastbuild/bin/external/rules_multitool++multitool+multitool/tools/zizmor/zizmor"
+          ;;
+        @bff_template_quality//checks/suppression:suppression-ban)
+          mkdir -p "\$outbase/execroot/_main/bazel-out/k8-fastbuild/bin/external/bff_template_quality+/checks/suppression/suppression-ban_"
+          ln -sf "$tool_suppression" "\$outbase/execroot/_main/bazel-out/k8-fastbuild/bin/external/bff_template_quality+/checks/suppression/suppression-ban_/suppression-ban"
+          ;;
+        @bff_template_quality//checks/complexity:complexity_bin)
+          mkdir -p "\$outbase/execroot/_main/bazel-out/k8-fastbuild/bin/external/bff_template_quality+/checks/complexity/complexity_bin_"
+          ln -sf "$tool_complexity" "\$outbase/execroot/_main/bazel-out/k8-fastbuild/bin/external/bff_template_quality+/checks/complexity/complexity_bin_/complexity_bin"
+          ;;
+        //:prettier)
+          mkdir -p "\$outbase/execroot/_main/bazel-out/k8-fastbuild/bin/prettier_"
+          ln -sf "$tool_prettier" "\$outbase/execroot/_main/bazel-out/k8-fastbuild/bin/prettier_/prettier"
+          ;;
+        @protovalidate_proto//file)
+          mkdir -p "\$outbase/external/+http_file+protovalidate_proto/file"
+          ln -sf "$tool_validate_proto" "\$outbase/external/+http_file+protovalidate_proto/file/validate.proto"
+          ;;
+        @bff_template_quality//proto:buf.yaml)
+          mkdir -p "\$outbase/external/bff_template_quality+/proto"
+          ln -sf "$tool_buf_yaml" "\$outbase/external/bff_template_quality+/proto/buf.yaml"
+          ;;
+      esac
+    done
+    exit 0
+    ;;
+esac
+echo "unexpected bazel invocation: \$*" >&2
+exit 2
+SH
+  chmod +x "$fast/tools/bootstrap/bazel.sh"
+  printf 'package src\n\nfunc Clean() int { return 1 }\n' >"$fast/src/clean.go"
+  printf 'syntax = "proto3";\n\npackage a.v1;\n\nmessage Note {\n  string title = 1;\n}\n' >"$fast/api/a/v1/note.proto"
+  git -C "$fast" add -A
+  git -C "$fast" commit -q --no-verify -m base
+  (cd "$fast" && BUILD_WORKSPACE_DIRECTORY="$fast" bash "$source_root/tools/hooks/install.sh" "$install" "$pinned_prek" >/dev/null)
+  if [[ -x "$fast/.git/hooks/pre-commit" ]]; then
+    pass "tools/hooks/install.sh wrapper installs pre-commit"
+  else
+    fail "tools/hooks/install.sh wrapper failed to install pre-commit"
+  fi
+
+  # Staged secret scan active on ordinary commits without weakening security (inline allow ignored, output redacted).
+  printf 'token = "%s" # %s:%s\n' "$(token)" "gitleaks" "allow" >"$fast/src/secret.txt"
+  git -C "$fast" add src/secret.txt
+  commit "$fast" -q -m 'fast secret'
+  if [[ $rc -ne 0 ]] && grep -qF 'REDACTED' "$work/out" && ! grep -qF "$(token)" "$work/out"; then
+    pass "fast pre-commit catches staged secret with allow-bypass ignored and output redacted"
+  else
+    fail "fast pre-commit did not reject staged secret safely (rc=$rc)"
+    show
+  fi
+  printf 'token = read_from_env()\n' >"$fast/src/secret.txt"
+  git -C "$fast" add src/secret.txt
+  commit "$fast" -q -m 'fast clean secret'
+  accepted "fast pre-commit accepts cleaned file"
+
+  # Previously missed STAGE_PRE_COMMIT checks run on ordinary commits (lint-proto, format-ts, suppression-ban, complexity, typos, format-starlark, shellcheck, actionlint, zizmor).
+  printf 'syntax = "proto3";\n\npackage wrong;\n\nmessage Bad {\n  string BadField = 1;\n}\n' >"$fast/api/a/v1/bad.proto"
+  git -C "$fast" add api/a/v1/bad.proto
+  commit "$fast" -q -m 'fast proto lint defect'
+  if [[ $rc -ne 0 ]] && grep -qF 'lint-proto' "$work/out"; then
+    pass "fast pre-commit rejects proto lint violation"
+  else
+    fail "fast pre-commit did not reject proto lint violation (rc=$rc)"
+    show
+  fi
+  printf 'syntax = "proto3";\n\npackage a.v1;\n\nmessage Good {\n  string good_field = 1;\n}\n' >"$fast/api/a/v1/bad.proto"
+  git -C "$fast" add api/a/v1/bad.proto
+  commit "$fast" -q -m 'fast proto lint clean'
+  accepted "fast pre-commit accepts valid proto"
+
+  printf 'export const a = {b:1}\n' >"$fast/web/bad.ts"
+  git -C "$fast" add web/bad.ts
+  commit "$fast" -q -m 'fast prettier defect'
+  if [[ $rc -ne 0 ]] && grep -qF 'format-ts' "$work/out"; then
+    pass "fast pre-commit rejects unformatted TypeScript"
+  else
+    fail "fast pre-commit did not reject unformatted TypeScript (rc=$rc)"
+    show
+  fi
+  printf 'export const a = { b: 1 };\n' >"$fast/web/bad.ts"
+  git -C "$fast" add web/bad.ts
+  commit "$fast" -q -m 'fast prettier clean'
+  accepted "fast pre-commit accepts formatted TypeScript"
+
+  printf 'package src\n\nvar suppressed = 1 //%s\n' "nolint" >"$fast/src/suppressed.go"
+  git -C "$fast" add src/suppressed.go
+  commit "$fast" -q -m 'fast suppression defect'
+  if [[ $rc -ne 0 ]] && grep -qF 'suppression-ban' "$work/out" && grep -qF '[S001]' "$work/out"; then
+    pass "fast pre-commit rejects banned suppression"
+  else
+    fail "fast pre-commit did not reject banned suppression (rc=$rc)"
+    show
+  fi
+  printf 'package src\n\nvar suppressed = 1\n' >"$fast/src/suppressed.go"
+  git -C "$fast" add src/suppressed.go
+  commit "$fast" -q -m 'fast suppression clean'
+  accepted "fast pre-commit accepts clean Go without suppression"
+
+  {
+    printf 'package src\n\nfunc DeepFast(a []int) int {\n\tn := 0\n'
+    for i in $(seq 12); do printf '\tfor _, v := range a {\n\t\tif v > %d {\n\t\t\tn++\n\t\t}\n\t}\n' "$i"; done
+    printf '\treturn n\n}\n'
+  } >"$fast/src/deep_fast.go"
+  git -C "$fast" add src/deep_fast.go
+  commit "$fast" -q -m 'fast complexity defect'
+  if [[ $rc -ne 0 ]] && grep -qF 'complexity' "$work/out" && grep -qF 'cognitive 36' "$work/out"; then
+    pass "fast pre-commit rejects Go function over complexity ceiling"
+  else
+    fail "fast pre-commit did not reject Go complexity violation (rc=$rc)"
+    show
+  fi
+  printf 'package src\n\nfunc DeepFast(a []int) int { return len(a) }\n' >"$fast/src/deep_fast.go"
+  git -C "$fast" add src/deep_fast.go
+  commit "$fast" -q -m 'fast complexity clean'
+  accepted "fast pre-commit accepts simple Go function"
+
+  printf 'The envir%s is set.\n' "onemnt" >"$fast/src/typo.txt"
+  git -C "$fast" add src/typo.txt
+  commit "$fast" -q -m 'fast typos defect'
+  if [[ $rc -ne 0 ]] && grep -qF 'typos' "$work/out"; then
+    pass "fast pre-commit rejects typo"
+  else
+    fail "fast pre-commit did not reject typo (rc=$rc)"
+    show
+  fi
+  printf 'The environment is set.\n' >"$fast/src/typo.txt"
+  git -C "$fast" add src/typo.txt
+  commit "$fast" -q -m 'fast typos clean'
+  accepted "fast pre-commit accepts typo fix"
+
+  printf 'glob(["a"])\n' >"$fast/src/BUILD.bazel"
+  git -C "$fast" add src/BUILD.bazel
+  commit "$fast" -q -m 'fast starlark defect'
+  if [[ $rc -ne 0 ]] && grep -qF 'format-starlark' "$work/out"; then
+    pass "fast pre-commit rejects Starlark lint defect"
+  else
+    fail "fast pre-commit did not reject Starlark defect (rc=$rc)"
+    show
+  fi
+  printf 'exports_files(["a"])\n' >"$fast/src/BUILD.bazel"
+  git -C "$fast" add src/BUILD.bazel
+  commit "$fast" -q -m 'fast starlark clean'
+  accepted "fast pre-commit accepts valid Starlark"
+
+  cat >"$fast/src/check.sh" <<'SH'
+#!/bin/sh
+echo $1
+SH
+  chmod +x "$fast/src/check.sh"
+  git -C "$fast" add src/check.sh
+  commit "$fast" -q -m 'fast shellcheck defect'
+  if [[ $rc -ne 0 ]] && grep -qF 'shellcheck' "$work/out" && grep -qF 'SC2086' "$work/out"; then
+    pass "fast pre-commit rejects shellcheck defect"
+  else
+    fail "fast pre-commit did not reject shellcheck defect (rc=$rc)"
+    show
+  fi
+  cat >"$fast/src/check.sh" <<'SH'
+#!/bin/sh
+echo "$1"
+SH
+  git -C "$fast" add src/check.sh
+  commit "$fast" -q -m 'fast shellcheck clean'
+  accepted "fast pre-commit accepts clean shell script"
+
+  cat >"$fast/.github/workflows/ci.yml" <<'YAML'
+name: w
+on: push
+permissions: {}
+jobs:
+  a:
+    name: a
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: echo $FOO
+YAML
+  git -C "$fast" add .github/workflows/ci.yml
+  commit "$fast" -q -m 'fast workflow defect'
+  if [[ $rc -ne 0 ]] && { grep -qF 'actionlint' "$work/out" || grep -qF 'zizmor' "$work/out"; }; then
+    pass "fast pre-commit rejects workflow defects"
+  else
+    fail "fast pre-commit did not reject workflow defects (rc=$rc)"
+    show
+  fi
+  cat >"$fast/.github/workflows/ci.yml" <<'YAML'
+name: w
+on: push
+permissions: {}
+concurrency:
+  group: w-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  a:
+    name: a
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: echo "$FOO"
+YAML
+  git -C "$fast" add .github/workflows/ci.yml
+  commit "$fast" -q -m 'fast workflow clean'
+  accepted "fast pre-commit accepts hardened workflow"
+
+  # Whitespace and EOF hooks check without mutating partially staged working-tree bytes.
+  printf 'trailing   \n' >"$fast/src/ws.txt"
+  git -C "$fast" add src/ws.txt
+  printf 'unstaged_ws\n' >"$fast/src/ws.txt"
+  ws_sum="$(sha256sum "$fast/src/ws.txt")"
+  ws_idx="$(git -C "$fast" ls-files --stage src/ws.txt)"
+  commit "$fast" -q -m 'fast ws'
+  if [[ $rc -ne 0 ]] && [[ "$(sha256sum "$fast/src/ws.txt")" == "$ws_sum" ]] && [[ "$(git -C "$fast" ls-files --stage src/ws.txt)" == "$ws_idx" ]]; then
+    pass "trailing-whitespace --check rejects staged defect without mutating partial working tree"
+  else
+    fail "trailing-whitespace modified working tree or passed (rc=$rc)"
+    show
+  fi
+  printf 'clean\n' >"$fast/src/ws.txt"
+  git -C "$fast" add src/ws.txt
+  printf 'unstaged_ws\n' >"$fast/src/ws.txt"
+  ws_sum="$(sha256sum "$fast/src/ws.txt")"
+  commit "$fast" -q -m 'fast ws clean'
+  accepted "clean staged ws passes beside unstaged bytes"
+  [[ "$(sha256sum "$fast/src/ws.txt")" == "$ws_sum" ]] || fail "ws commit changed unstaged bytes"
+
+  printf 'no-eof' >"$fast/src/eof.txt"
+  git -C "$fast" add src/eof.txt
+  printf 'unstaged_eof\n' >"$fast/src/eof.txt"
+  eof_sum="$(sha256sum "$fast/src/eof.txt")"
+  eof_idx="$(git -C "$fast" ls-files --stage src/eof.txt)"
+  commit "$fast" -q -m 'fast eof'
+  if [[ $rc -ne 0 ]] && [[ "$(sha256sum "$fast/src/eof.txt")" == "$eof_sum" ]] && [[ "$(git -C "$fast" ls-files --stage src/eof.txt)" == "$eof_idx" ]]; then
+    pass "end-of-file-fixer --check rejects missing EOF newline without mutating partial working tree"
+  else
+    fail "end-of-file-fixer modified working tree or passed (rc=$rc)"
+    show
+  fi
+  printf 'with-eof\n' >"$fast/src/eof.txt"
+  git -C "$fast" add src/eof.txt
+  commit "$fast" -q -m 'fast eof clean'
+  accepted "clean staged eof passes"
+
+  # Runner builds missing pinned tool via Bazel on demand and never falls back to PATH.
+  rm -rf "${fast_outbase:?}/external"
+  printf 'package src\n\nfunc  Bad() int { return 1 }\n' >"$fast/src/bad.go"
+  git -C "$fast" add src/bad.go
+  commit "$fast" -q -m 'fast gofmt build-on-demand'
+  if [[ $rc -ne 0 ]] && grep -qF 'src/bad.go' "$work/out"; then
+    pass "run-pinned builds missing gofmt via Bazel and rejects unformatted Go"
+  else
+    fail "run-pinned failed to build or reject bad Go (rc=$rc)"
+    show
+  fi
+  rm -rf "${fast_outbase:?}/external"
+  touch "$fast/BUILD_FAIL"
+  mkdir -p "$work/fake-gofmt"
+  printf '#!/bin/sh\nexit 0\n' >"$work/fake-gofmt/gofmt"
+  chmod +x "$work/fake-gofmt/gofmt"
+  rc=0
+  PATH="$work/fake-gofmt:$PATH" git -C "$fast" commit -q -m 'fast gofmt fail-closed' </dev/null >"$work/out" 2>&1 || rc=$?
+  if [[ $rc -ne 0 ]] && grep -qF 'run-pinned ERROR: pinned gofmt not found' "$work/out"; then
+    pass "run-pinned fails closed on missing tool without PATH fallback"
+  else
+    fail "run-pinned did not fail closed without PATH fallback (rc=$rc)"
+    show
+  fi
+  rm -f "$fast/BUILD_FAIL"
+  printf 'package src\n\nfunc Good() int { return 1 }\n' >"$fast/src/bad.go"
+  git -C "$fast" add src/bad.go
+  commit "$fast" -q -m 'fast gofmt good'
+  accepted "formatted Go commit passes after Bazel build"
+
+  # Pin-change freshness: unchanged pin skips Bazel build, pin change forces rebuild even when old output exists, and stale output fails closed.
+  printf 'def ok() -> int:\n    return 1\n' >"$fast/src/one.py"
+  git -C "$fast" add src/one.py
+  commit "$fast" -q -m 'fast ruff initial build'
+  accepted "initial python commit builds and stamps pinned ruff"
+
+  : >"$work/fast-builds.log"
+  printf 'def ok2() -> int:\n    return 2\n' >"$fast/src/two.py"
+  git -C "$fast" add src/two.py
+  commit "$fast" -q -m 'fast ruff cached stamp'
+  accepted "second python commit passes"
+  if ! grep -qF '@bff_template_quality//tools:ruff' "$work/fast-builds.log"; then
+    pass "unchanged ruff pin reuses stamped output without invoking Bazel build"
+  else
+    fail "unchanged ruff pin unexpectedly rebuilt ruff"
+  fi
+
+  ruff_ver_cur="$("$tool_ruff" --version | awk '{print $2}')"
+  sed -i "s|/download/${ruff_ver_cur}/|/download/9.9.9/|g" "$fast/quality/multitool.lock.json"
+  printf '9.9.9' >"$fast/RUFF_VERSION_OVERRIDE"
+  : >"$work/fast-builds.log"
+  printf 'def ok3() -> int:\n    return 3\n' >"$fast/src/three.py"
+  git -C "$fast" add quality/multitool.lock.json src/three.py
+  commit "$fast" -q -m 'fast ruff pin bumped'
+  if [[ $rc -eq 0 ]] && grep -qF '@bff_template_quality//tools:ruff' "$work/fast-builds.log"; then
+    pass "changing ruff pin rebuilds despite existing executable in output_base"
+  else
+    fail "changing ruff pin did not rebuild or failed (rc=$rc)"
+    show
+  fi
+
+  sed -i 's|/download/9\.9\.9/|/download/9.9.10/|g' "$fast/quality/multitool.lock.json"
+  touch "$fast/BUILD_FAIL"
+  printf 'def ok4() -> int:\n    return 4\n' >"$fast/src/four.py"
+  git -C "$fast" add quality/multitool.lock.json src/four.py
+  commit "$fast" -q -m 'fast ruff pin bumped build fail'
+  if [[ $rc -ne 0 ]] && grep -qF 'run-pinned ERROR: pinned ruff not found' "$work/out"; then
+    pass "changing ruff pin fails closed when rebuild fails instead of reusing stale binary"
+  else
+    fail "changing ruff pin reused stale binary or did not fail closed (rc=$rc)"
+    show
+  fi
+  rm -f "$fast/BUILD_FAIL"
+
+  commit "$fast" -q -m 'fast ruff stale version after build'
+  if [[ $rc -ne 0 ]] && grep -qF 'pinned ruff version does not match repository pin' "$work/out"; then
+    pass "run-pinned rejects stale ruff version that still mismatches pin after build"
+  else
+    fail "run-pinned accepted stale ruff version mismatch (rc=$rc)"
+    show
+  fi
+
+  rm -f "$fast/RUFF_VERSION_OVERRIDE"
+  sed -i "s|/download/9\\.9\\.10/|/download/${ruff_ver_cur}/|g" "$fast/quality/multitool.lock.json"
+  git -C "$fast" add quality/multitool.lock.json
+  commit "$fast" -q -m 'fast ruff pin restored'
+  accepted "restored ruff pin rebuilds and passes"
+
+  # MODULE.bazel go_sdk pin change forces gofmt rebuild even when old executable exists in output_base.
+  : >"$work/fast-builds.log"
+  sed -i 's/version = "1\.27\.4"/version = "1.99.0"/' "$fast/MODULE.bazel"
+  printf 'package src\n\nfunc PinBump() int { return 1 }\n' >"$fast/src/pin_bump.go"
+  git -C "$fast" add MODULE.bazel src/pin_bump.go
+  commit "$fast" -q -m 'fast gofmt pin bumped'
+  if [[ $rc -eq 0 ]] && grep -qF '@go_sdk//:bin/gofmt' "$work/fast-builds.log"; then
+    pass "changing go_sdk pin in MODULE.bazel rebuilds existing gofmt in output_base"
+  else
+    fail "changing go_sdk pin did not rebuild gofmt (rc=$rc)"
+    show
+  fi
+  sed -i 's/version = "1\.99\.0"/version = "1.27.4"/' "$fast/MODULE.bazel"
+  git -C "$fast" add MODULE.bazel
+
+  # prek version pin matches Bazel-pinned prek.
+  pinned_ver="$("$pinned_prek" --version)"
+  if [[ "$pinned_ver" == "prek $(cat "$source_root/.prek-version")" ]]; then
+    pass ".prek-version matches Bazel-pinned prek ($pinned_ver)"
+  else
+    fail ".prek-version mismatch: got $(cat "$source_root/.prek-version"), pinned $pinned_ver"
+  fi
+fi
 
 # --- The document states what these cases showed. A limit that changes must change the document.
 for statement in "git commit --no-verify" "git push --no-verify" "SKIP=pre-commit" "PREK_SKIP=pre-commit" \

@@ -17,6 +17,9 @@ tools/bootstrap/bazel.sh run //tools/hooks:install
 ```
 
 See [docs/quality/hooks.md](docs/quality/hooks.md) for hook stages and policy-base configuration.
+- Run fast local checks on staged files with `prek run` or across the repository with
+  `prek run --all-files` (matching CI's `prek` job, pinned to `0.5.5` in `.prek-version` and
+  `quality/multitool.lock.json`).
 
 ## Verification Before Opening a Pull Request
 
