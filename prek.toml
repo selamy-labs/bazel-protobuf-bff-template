@@ -1,23 +1,154 @@
-# The lifecycle stages (spec 006, contracts/hook-stages.md). One local hook per stage. The runner
-# derives its own inputs, so prek passes no filenames, and the registry says what each stage checks.
-# Install with: tools/bootstrap/bazel.sh run //tools/hooks:install
-#
-# The shared stage contract (selamy-labs/relentless-ci-python#25, relentless-ci-typescript#20) has no
-# release yet, so there is no revision to cite. This follows the contract recorded in this repository
-# and adopts upstream's when it ships.
+# Fast pre-commit hooks (<10s, zero runtime network after install); Bazel stage checks run on
+# pre-push or manual (`prek run --stage pre-push|manual`, or `tools/verify.sh`).
+# Install Git hooks with: tools/bootstrap/bazel.sh run //tools/hooks:install
+
+[[repos]]
+repo = "builtin"
+hooks = [
+  { id = "trailing-whitespace", args = ["--check"], exclude = "^(\\.specify/|quality/checks/suppression/testdata/)" },
+  { id = "end-of-file-fixer", args = ["--check"], exclude = "^(\\.specify/|quality/checks/suppression/testdata/)" },
+  { id = "check-merge-conflict" },
+  { id = "check-added-large-files" },
+  { id = "check-yaml", exclude = "(^|/)testdata/" },
+  { id = "check-json", exclude = "(^|/)testdata/" },
+]
 
 [[repos]]
 repo = "local"
 
 [[repos.hooks]]
+id = "secrets"
+name = "staged secret scan"
+language = "system"
+entry = "tools/hooks/run-pinned.sh secrets"
+require_serial = true
+stages = ["pre-commit"]
+
+[[repos.hooks]]
+id = "suppression-ban"
+name = "suppression directive scan"
+language = "system"
+entry = "tools/hooks/run-pinned.sh suppression-ban"
+require_serial = true
+stages = ["pre-commit"]
+
+[[repos.hooks]]
+id = "typos"
+name = "typo check"
+language = "system"
+entry = "tools/hooks/run-pinned.sh typos"
+exclude = "^(\\.claude/skills/|\\.specify/|MODULE\\.bazel\\.lock$|.*\\.sha256$)"
+require_serial = true
+stages = ["pre-commit"]
+
+[[repos.hooks]]
+id = "format-go"
+name = "gofmt check"
+language = "system"
+entry = "tools/hooks/run-pinned.sh format-go"
+files = "\\.go$"
+exclude = "^(\\.claude/skills/|\\.specify/)|(^|/)testdata/|\\.pb\\.go$"
+stages = ["pre-commit"]
+
+[[repos.hooks]]
+id = "complexity"
+name = "go complexity budgets"
+language = "system"
+entry = "tools/hooks/run-pinned.sh complexity"
+files = "\\.go$"
+exclude = "^(\\.claude/skills/|\\.specify/)|(^|/)testdata/"
+require_serial = true
+stages = ["pre-commit"]
+
+[[repos.hooks]]
+id = "format-ts"
+name = "prettier check"
+language = "system"
+entry = "tools/hooks/run-pinned.sh format-ts"
+files = "\\.(ts|tsx|mjs)$"
+exclude = "^(\\.claude/skills/|\\.specify/)|(^|/)testdata/"
+stages = ["pre-commit"]
+
+[[repos.hooks]]
+id = "format-starlark"
+name = "buildifier check"
+language = "system"
+entry = "tools/hooks/run-pinned.sh format-starlark"
+files = "(^|/)(BUILD|BUILD\\.bazel|MODULE\\.bazel|REPO\\.bazel)$|\\.bzl$"
+exclude = "^(\\.claude/skills/|\\.specify/)|(^|/)testdata/"
+stages = ["pre-commit"]
+
+[[repos.hooks]]
+id = "python-lint"
+name = "python syntax and ruff"
+language = "system"
+entry = "tools/hooks/run-pinned.sh python-lint"
+files = "\\.py$"
+exclude = "^(\\.claude/skills/|\\.specify/)|(^|/)testdata/"
+stages = ["pre-commit"]
+
+[[repos.hooks]]
+id = "format-proto"
+name = "buf format check"
+language = "system"
+entry = "tools/hooks/run-pinned.sh format-proto"
+files = "\\.proto$"
+exclude = "^(\\.claude/skills/|\\.specify/)|(^|/)testdata/"
+stages = ["pre-commit"]
+
+[[repos.hooks]]
+id = "lint-proto"
+name = "buf lint check"
+language = "system"
+entry = "tools/hooks/run-pinned.sh lint-proto"
+files = "^api/.*\\.proto$"
+exclude = "(^|/)testdata/"
+pass_filenames = false
+require_serial = true
+stages = ["pre-commit"]
+
+[[repos.hooks]]
+id = "shellcheck"
+name = "shellcheck"
+language = "system"
+entry = "tools/hooks/run-pinned.sh shellcheck"
+types = ["shell"]
+exclude = "^(\\.claude/skills/|\\.specify/)|(^|/)testdata/"
+stages = ["pre-commit"]
+
+[[repos.hooks]]
+id = "actionlint"
+name = "workflow actionlint"
+language = "system"
+entry = "tools/hooks/run-pinned.sh actionlint"
+files = "^\\.github/workflows/[^/]+\\.ya?ml$"
+stages = ["pre-commit"]
+
+[[repos.hooks]]
+id = "zizmor"
+name = "workflow zizmor"
+language = "system"
+entry = "tools/hooks/run-pinned.sh zizmor"
+files = "^\\.github/workflows/[^/]+\\.ya?ml$"
+stages = ["pre-commit"]
+
+[[repos.hooks]]
+id = "repo-policy"
+name = "cheapest repo policy checks"
+language = "system"
+entry = "tools/hooks/run-pinned.sh repo-policy"
+require_serial = true
+stages = ["pre-commit"]
+
+[[repos.hooks]]
 id = "pre-commit"
-name = "staged content"
+name = "staged content (Bazel)"
 language = "system"
 entry = "tools/hooks/stage.sh pre-commit --bazel=tools/bootstrap/bazel.sh"
 pass_filenames = false
 always_run = true
 require_serial = true
-stages = ["pre-commit"]
+stages = ["manual"]
 
 [[repos.hooks]]
 id = "pre-push"
