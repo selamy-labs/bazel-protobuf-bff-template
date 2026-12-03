@@ -47,6 +47,60 @@ playwright.playwright_test(
     },
 )
 
+# Isolated privacy harness server and end-to-end Playwright + CLI witness (Story #65 / Task #66).
+go_library(
+    name = "notes_privacy_server",
+    testonly = True,
+    srcs = ["//bff/server:server.go"],
+    importpath = "example.com/bfftemplate/bff/server",
+    deps = [
+        "//bff/app",
+        "//bff/identity",
+        "//bff/ports",
+        "//bff/transport",
+        "@com_connectrpc_connect_v2//:connect",
+    ],
+)
+
+go_binary(
+    name = "notes_privacy_bff",
+    testonly = True,
+    srcs = ["notes_privacy_bff.go"],
+    deps = [
+        ":notes_privacy_server",
+        "//bff/testing/identity",
+        "//bff/testing/notesprivacy",
+    ],
+)
+
+playwright.playwright_test(
+    name = "notes_privacy_e2e_test",
+    size = "medium",
+    args = [
+        "test",
+        "--config",
+        "web/e2e/playwright.config.mjs",
+        "notes-privacy.spec.mjs",
+    ],
+    data = BROWSER_DATA + [
+        "issuer.mjs",
+        "notes-privacy.spec.mjs",
+        "playwright.config.mjs",
+        "stack.mjs",
+        ":notes_privacy_bff",
+        "//:node_modules/@playwright/test",
+        "//clients/python/notes_cli",
+        "//web/app:dist_dev",
+        "//web/serve:serve_lib",
+    ],
+    env = BROWSER_ENV | {
+        "NOTES_CLI_BIN": "$(rootpath //clients/python/notes_cli)",
+        "PRIVACY_BFF_BIN": "$(rootpath :notes_privacy_bff)",
+        "WEB_DIST": "$(rootpath //web/app:dist_dev)",
+    },
+    no_copy_to_bin = ["//clients/python/notes_cli:main.py"],
+)
+
 # The example's inputs, copied into this package: a js_test carries only output-tree files from another package.
 genrule(
     name = "example_inputs",
