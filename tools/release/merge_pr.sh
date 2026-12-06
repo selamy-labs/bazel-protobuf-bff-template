@@ -40,34 +40,8 @@ resolve_matching_github_remote() {
   local dir="$1"
   local target_slug="${2:-}"
   local r url slug
-
-  if [[ -n "$target_slug" ]]; then
-    local candidate_remotes=()
-    if git -C "$dir" config --get remote.upstream.url >/dev/null 2>&1; then
-      candidate_remotes+=("upstream")
-    fi
-    if git -C "$dir" config --get remote.origin.url >/dev/null 2>&1; then
-      candidate_remotes+=("origin")
-    fi
-    for r in $(git -C "$dir" remote 2>/dev/null); do
-      [[ "$r" == "upstream" || "$r" == "origin" ]] && continue
-      candidate_remotes+=("$r")
-    done
-
-    for r in "${candidate_remotes[@]}"; do
-      url="$(git -C "$dir" config --get "remote.$r.url" 2>/dev/null || true)"
-      [[ -z "$url" ]] && continue
-      if slug="$(parse_github_slug "$url" 2>/dev/null)"; then
-        if [[ "$slug" == "$target_slug" ]]; then
-          printf '%s %s\n' "$r" "$slug"
-          return 0
-        fi
-      fi
-    done
-    return 1
-  fi
-
   local candidate_remotes=()
+
   if git -C "$dir" config --get remote.upstream.url >/dev/null 2>&1; then
     candidate_remotes+=("upstream")
   fi
@@ -83,25 +57,12 @@ resolve_matching_github_remote() {
     url="$(git -C "$dir" config --get "remote.$r.url" 2>/dev/null || true)"
     [[ -z "$url" ]] && continue
     if slug="$(parse_github_slug "$url" 2>/dev/null)"; then
-      printf '%s %s\n' "$r" "$slug"
-      return 0
+      if [[ -z "$target_slug" || "$slug" == "$target_slug" ]]; then
+        printf '%s %s\n' "$r" "$slug"
+        return 0
+      fi
     fi
   done
-  return 1
-}
-
-resolve_github_remote_and_slug() {
-  resolve_matching_github_remote "$@"
-}
-
-resolve_github_slug() {
-  local dir="$1"
-  local target_slug="${2:-}"
-  local remote_and_slug
-  if remote_and_slug="$(resolve_matching_github_remote "$dir" "$target_slug")"; then
-    printf '%s\n' "${remote_and_slug#* }"
-    return 0
-  fi
   return 1
 }
 
