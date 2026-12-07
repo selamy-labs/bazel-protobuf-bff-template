@@ -59,7 +59,7 @@ new_repo() {
   (cd "$dir" && sha256sum tools/speckit/vendored.txt >tools/speckit/scaffold.sha256)
   (cd "$dir" && sha256sum quality/checks/suppression/testdata/fixture.txt >quality/checks/suppression/testdata/fixtures.sha256)
   printf 'package src\n\nfunc Value() int { return 1 }\n' >"$dir/src/app.go"
-  printf 'syntax = "proto3";\n\npackage a.v1;\n\nmessage Note {\n  string title = 1;\n}\n' >"$dir/api/a/v1/note.proto"
+  printf 'syntax = "proto3";\n\npackage a.v1;\n\n// Note is a test message.\nmessage Note {\n  // Title of the note.\n  string title = 1;\n}\n' >"$dir/api/a/v1/note.proto"
   git -C "$dir" add -A
   git -C "$dir" commit -q -m base
   (cd "$dir" && BUILD_WORKSPACE_DIRECTORY="$dir" bash "$install" "$prek" >/dev/null)
@@ -165,7 +165,7 @@ printf 'syntax = "proto3";\nmessage {\n' >"$r/api/a/v1/note2.proto"
 git -C "$r" add api/a/v1/note2.proto
 commit "$r" -q -m proto
 rejected "a malformed proto" "format-proto" "note2.proto"
-printf 'syntax = "proto3";\n\npackage a.v1;\n\nmessage Other {\n  string title = 1;\n}\n' >"$r/api/a/v1/note2.proto"
+printf 'syntax = "proto3";\n\npackage a.v1;\n\n// Other is a test message.\nmessage Other {\n  // Title of the other message.\n  string title = 1;\n}\n' >"$r/api/a/v1/note2.proto"
 git -C "$r" add api/a/v1/note2.proto
 commit "$r" -q -m corrected
 accepted "the corrected proto"

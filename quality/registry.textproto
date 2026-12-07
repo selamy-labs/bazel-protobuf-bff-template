@@ -81,24 +81,24 @@ checks {
   id: "format-proto"
   shard: "policy"
   tool: "BUF"
-  selector { include: "^api/.*\\.proto$" context: "^api/.*\\.proto$" }
+  selector { include: "\\.proto$" context: "\\.proto$" }
   stages: [STAGE_PRE_COMMIT, STAGE_FULL]
   classification: CLASSIFICATION_GUARANTEE
   kind: KIND_NATIVE
   timeout_seconds: 300
-  command: ["{adapter}", "format-proto", "api"]
+  command: ["{adapter}", "format-proto", "{list}"]
   witness: "//api:schema_probes_test"
 }
 checks {
   id: "lint-proto"
   shard: "policy"
   tool: "BUF"
-  selector { include: "^api/.*\\.proto$" context: "^api/.*\\.proto$" }
+  selector { include: "\\.proto$" context: "\\.proto$" }
   stages: [STAGE_PRE_COMMIT, STAGE_FULL]
   classification: CLASSIFICATION_GUARANTEE
   kind: KIND_NATIVE
   timeout_seconds: 300
-  command: ["{adapter}", "lint-proto", "api"]
+  command: ["{adapter}", "lint-proto", "{list}"]
   witness: "//api:schema_probes_test"
 }
 
@@ -122,6 +122,19 @@ checks {
   kind: KIND_NATIVE
   timeout_seconds: 300
   command: ["{adapter}", "proto-breaking", "api", "api/BASELINE"]
+  witness: "//api:schema_probes_test"
+}
+checks {
+  id: "proto-breaking-base"
+  shard: "policy"
+  tool: "BUF"
+  selector { include: "\\.proto$" context: "\\.proto$" }
+  stages: [STAGE_FULL]
+  classification: CLASSIFICATION_GUARANTEE
+  kind: KIND_NATIVE
+  timeout_seconds: 300
+  needs_base: true
+  command: ["{adapter}", "proto-breaking-base", "{base}", "{list}"]
   witness: "//api:schema_probes_test"
 }
 

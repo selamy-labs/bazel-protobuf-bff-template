@@ -1,8 +1,9 @@
 # API Style Ledger
 
-`buf lint` with the `STANDARD` category and `buf breaking` with `FILE` are the enforced rules. This
-ledger records the Google AIP rules a reviewer applies by hand, which are a review signal. There are
-no lint exceptions: exclusions by comment or configuration are not honored.
+`buf lint` with the `STANDARD` and `COMMENTS` categories and `buf breaking` with `FILE` are the
+enforced rules. This ledger records the Google AIP rules a reviewer applies by hand, which are a
+review signal. There are no lint exceptions: exclusions by comment or configuration are not
+honored.
 
 | Rule | Decision | `CreateNote` | `GetNote` |
 | --- | --- | --- | --- |
