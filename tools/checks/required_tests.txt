@@ -85,6 +85,10 @@
 //:publish_runtime_test build-test
 //:web_video_evidence_script_test build-test
 //:story_evidence_producer_test build-test
+//:unused_targets_test build-test
+//:deadcode_go_test build-test
+//:deadcode_ts_test build-test
+//:deadcode_py_test build-test
 //bff/testing/grpcstore:grpcstore_test build-test
 //bff/testing/grpcstore/cmd:cmd_test build-test
 //bff/cmd/bff-dev:bff_dev_test build-test

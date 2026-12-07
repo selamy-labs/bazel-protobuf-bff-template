@@ -1,6 +1,16 @@
-"""Shared Bzlmod rules_python dependency lock for reference Python clients (#29, #34)."""
+"""Shared Bzlmod rules_python dependency lock for reference Python clients (#29, #34) and checks."""
+
+load("@rules_python//python:defs.bzl", "py_binary")
 
 exports_files([
     "requirements.in",
     "requirements.lock",
 ])
+
+py_binary(
+    name = "vulture",
+    srcs = ["vulture_cli.py"],
+    main = "vulture_cli.py",
+    visibility = ["//visibility:public"],
+    deps = ["@bff_pypi//vulture"],
+)

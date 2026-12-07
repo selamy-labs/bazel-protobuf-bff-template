@@ -35,14 +35,17 @@ shards: "policy"
 tools { name: "BASELINE" }
 tools { name: "BUF" version_args: "--version" }
 tools { name: "BUF_CONFIG_FILE" }
+tools { name: "DEADCODE" }
 tools { name: "GOVULNCHECK" }
 # A js_binary launcher, like PRETTIER: run bare it refuses, so the receipt names it by the lock, not by asking.
 tools { name: "JSCPD" }
+tools { name: "KNIP" }
 tools { name: "PREK" version_args: "--version" }
 tools { name: "RELEASE" }
 tools { name: "RUFF" version_args: "--version" }
 tools { name: "UV" version_args: "--version" }
 tools { name: "VALIDATE_PROTO_FILE" }
+tools { name: "VULTURE" }
 tools { name: "YQ" version_args: "--version" }
 
 # Rules from the catalog, each with this repository's leg and paths.
@@ -293,6 +296,71 @@ checks {
   summary: true
   command: ["tools/checks/duplication_ts.sh", "{JSCPD}", "{YQ}", "{root}", "{list}", "50"]
   witness: "//:duplication_ts_test"
+}
+
+checks {
+  id: "unused-targets"
+  shard: "policy"
+  stages: [STAGE_FULL]
+  classification: CLASSIFICATION_GUARANTEE
+  kind: KIND_NATIVE
+  timeout_seconds: 300
+  after_bazel: true
+  exclusive: true
+  summary: true
+  command: ["tools/checks/unused_targets.sh", "{bazel_client}"]
+  witness: "//:unused_targets_test"
+}
+
+checks {
+  id: "deadcode-go"
+  shard: "policy"
+  tool: "DEADCODE"
+  selector {
+    include: "\\.go$"
+    context: ["^go\\.mod$", "^go\\.sum$", "^quality/go\\.mod$", "^quality/go\\.sum$"]
+  }
+  stages: [STAGE_FULL]
+  classification: CLASSIFICATION_GUARANTEE
+  kind: KIND_NATIVE
+  timeout_seconds: 300
+  after_bazel: true
+  exclusive: true
+  needs_network: true
+  summary: true
+  command: ["tools/checks/deadcode_go.sh", "{bazel_client}", "{isolation}", "{DEADCODE}", "{GO}", "{root}", "{list}", "//api:notes_go_gen //api:notes_connect_go_gen @bff_template_quality//proto:registry_go_gen"]
+  witness: "//:deadcode_go_test"
+}
+
+checks {
+  id: "deadcode-ts"
+  shard: "policy"
+  tool: "KNIP"
+  selector {
+    include: "\\.(ts|tsx|mjs)$"
+    context: ["^knip\\.json$", "^package\\.json$", "^tsconfig\\.json$", "^tools/checks/deadcode_ts\\.allow$"]
+  }
+  stages: [STAGE_FULL]
+  classification: CLASSIFICATION_GUARANTEE
+  kind: KIND_NATIVE
+  timeout_seconds: 300
+  summary: true
+  command: ["tools/checks/deadcode_ts.sh", "{KNIP}", "{YQ}", "{root}", "knip.json", "tools/checks/deadcode_ts.allow", "{list}"]
+  witness: "//:deadcode_ts_test"
+}
+
+checks {
+  id: "deadcode-py"
+  shard: "policy"
+  tool: "VULTURE"
+  selector { include: "\\.py$" }
+  stages: [STAGE_FULL]
+  classification: CLASSIFICATION_GUARANTEE
+  kind: KIND_NATIVE
+  timeout_seconds: 120
+  summary: true
+  command: ["tools/checks/deadcode_py.sh", "{VULTURE}", "{root}", "none", "{list}"]
+  witness: "//:deadcode_py_test"
 }
 
 checks {

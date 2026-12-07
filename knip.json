@@ -1,0 +1,7 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": ["api/testdata/negative/compile_gate.mjs", "tools/dev/record/capture.mjs", "tools/otel/smoke.mjs", "web/app/main.tsx", "web/app/test-identity.tsx", "web/app/vite.config.mjs", "web/app/signin/test_main.mjs", "web/client/test_main.mjs", "web/e2e/*.spec.mjs", "web/e2e/defect.mjs", "web/e2e/playwright.config.mjs", "web/e2e/playwright.video.config.mjs", "web/e2e/record-notes-video.mjs", "web/e2e/smoke.mjs", "web/lint/eslint.config.mjs", "**/*.test.{ts,tsx,mjs}"],
+  "project": ["tools/**/*.{ts,tsx,mjs}", "web/**/*.{ts,tsx,mjs}", "!**/testdata/**"],
+  "ignoreDependencies": ["@bufbuild/protoc-gen-es", "jscpd", "prettier", "vite"],
+  "ignoreUnresolved": ["^\\.\\./\\.\\./api/buf/validate/validate_pb\\.js$", "^\\.\\./\\.\\./api/template/notes/v1/notes_pb\\.js$"]
+}

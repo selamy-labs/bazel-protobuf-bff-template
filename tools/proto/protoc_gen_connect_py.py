@@ -381,9 +381,8 @@ def main() -> int:
     for proto_file in request.proto_file:
         if proto_file.name not in targets or not proto_file.service:
             continue
-        out_file = response.file.add()
-        out_file.name = proto_file.name.removesuffix(".proto") + "_connect.py"
-        out_file.content = _render_connect_module(proto_file)
+        name = proto_file.name.removesuffix(".proto") + "_connect.py"
+        response.file.add(name=name, content=_render_connect_module(proto_file))
 
     sys.stdout.buffer.write(response.SerializeToString())
     return 0
