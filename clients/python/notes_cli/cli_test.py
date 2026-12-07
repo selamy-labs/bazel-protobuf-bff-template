@@ -15,6 +15,7 @@ import unittest
 from pathlib import Path
 
 from bff_dev import BffDevInstance, free_port, required_env
+from bff_only import check_python_client_file, check_python_client_source
 
 
 class _SilentHTTPServer(http.server.ThreadingHTTPServer):
@@ -574,6 +575,12 @@ class NotesCliTest(unittest.TestCase):
         proc.wait(timeout=5)
         already_exited.stop()
         self.assertIsNone(already_exited._proc)
+
+    def test_cli_source_is_strictly_bff_only_over_connect(self) -> None:
+        self.assertEqual(check_python_client_file(required_env("NOTES_CLI_SRC")), [])
+        self.assertTrue(check_python_client_source("import urllib.request\n"))
+        self.assertTrue(check_python_client_source("from http import client\n"))
+        self.assertTrue(check_python_client_source('URL = "https://thirdparty.example.invalid/api"\n'))
 
 
 if __name__ == "__main__":

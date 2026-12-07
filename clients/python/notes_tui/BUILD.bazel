@@ -29,18 +29,23 @@ py_test(
     size = "medium",
     srcs = ["tui_test.py"],
     data = [
+        "main.py",
+        "notes_tui_app.py",
         ":notes_tui",
         "//bff/cmd/bff-dev",
     ],
     env = {
         "BFF_DEV_BIN": "$(rootpath //bff/cmd/bff-dev)",
+        "NOTES_TUI_APP_SRC": "$(rootpath notes_tui_app.py)",
         "NOTES_TUI_BIN": "$(rootpath :notes_tui)",
+        "NOTES_TUI_SRC": "$(rootpath main.py)",
     },
     main = "tui_test.py",
     deps = [
         ":notes_tui_app",
         "//api:notes_py",
         "//clients/python/testing:bff_dev",
+        "//clients/python/testing:bff_only",
         "@bff_pypi//protobuf",
         "@bff_pypi//textual",
     ],

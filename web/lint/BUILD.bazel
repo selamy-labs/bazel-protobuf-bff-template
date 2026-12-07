@@ -59,3 +59,25 @@ js_test(
     env = {"SPELLINGS": "$(rootpaths @bff_template_quality//checks/suppression:spellings)"},
     no_copy_to_bin = ["@bff_template_quality//checks/suppression:spellings"],
 )
+
+# BFF-only static lint and built-bundle origin gate witness (Row 109 Part 3).
+js_test(
+    name = "bff_only_witness_test",
+    size = "small",
+    args = ["--test"],
+    data = [
+        "eslint.config.mjs",
+        "//:node_modules/eslint",
+        "//:node_modules/typescript-eslint",
+        "//web/app:dist",
+        "//web/app:dist_dev",
+        "@bff_template_quality//:complexity_budgets.json",
+    ],
+    entry_point = "bff_only.test.mjs",
+    env = {
+        "COMPLEXITY_BUDGETS": "$(rootpath @bff_template_quality//:complexity_budgets.json)",
+        "WEB_DIST_DEV": "$(rootpath //web/app:dist_dev)",
+        "WEB_DIST_PROD": "$(rootpath //web/app:dist)",
+    },
+    no_copy_to_bin = ["@bff_template_quality//:complexity_budgets.json"],
+)

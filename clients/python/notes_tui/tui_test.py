@@ -11,6 +11,7 @@ from pathlib import Path
 
 import notes_tui_app
 from bff_dev import BffDevInstance, free_port, required_env
+from bff_only import check_python_client_file, check_python_client_source
 from google.protobuf import timestamp_pb2
 from template.notes.v1 import notes_connect, notes_pb2
 from textual.widgets import Button, Input, Static
@@ -456,6 +457,12 @@ class NotesTuiBinaryCliFlagsTest(unittest.TestCase):
                 res = self._run_tui(*args)
                 self.assertEqual(res.returncode, 2, f"stdout={res.stdout!r} stderr={res.stderr!r}")
                 self.assertIn(expected, res.stderr)
+
+    def test_tui_sources_are_strictly_bff_only_over_connect(self) -> None:
+        self.assertEqual(check_python_client_file(required_env("NOTES_TUI_SRC")), [])
+        self.assertEqual(check_python_client_file(required_env("NOTES_TUI_APP_SRC")), [])
+        self.assertTrue(check_python_client_source("import requests\n"))
+        self.assertTrue(check_python_client_source('ENDPOINT = "http://127.0.0.1:9090/direct"\n'))
 
 
 if __name__ == "__main__":
