@@ -37,31 +37,52 @@ const OwnerHeader = "x-notes-owner"
 
 const (
 	servicePathPrefix = "/template.notes.v1.NoteService/"
+	createNotePath    = servicePathPrefix + "CreateNote"
+	getNotePath       = servicePathPrefix + "GetNote"
 	requestsPath      = "/_fake/requests"
 	namePrefix        = "notes/"
 	maxTitleRunes     = 120
 	maxBodyRunes      = 4000
+
+	grpcStatusOK              = 0
+	grpcStatusInvalidArgument = 3
+	grpcStatusNotFound        = 5
+	grpcStatusUnimplemented   = 12
+	grpcStatusUnavailable     = 14
+	grpcStatusUnauthenticated = 16
 )
 
 var noteIDPattern = regexp.MustCompile(`\A[a-z0-9-]{1,64}\z`)
+
+// SeedNote declares an initial note persisted before the fake owner starts serving.
+type SeedNote struct {
+	Owner      string    `json:"owner"`
+	ID         string    `json:"id"`
+	Title      string    `json:"title"`
+	Body       string    `json:"body"`
+	CreateTime time.Time `json:"createTime,omitempty"`
+}
 
 // OwnerConfig configures the stateful fake Notes gRPC owner.
 type OwnerConfig struct {
 	Addr       string
 	StateDir   string
 	LedgerPath string
+	SeedNotes  []SeedNote
 }
 
 // RequestRecord records one gRPC invocation received by the fake owner.
 type RequestRecord struct {
-	Sequence    int    `json:"sequence"`
-	Procedure   string `json:"procedure"`
-	Protocol    string `json:"protocol"`
-	ContentType string `json:"contentType"`
-	Owner       string `json:"owner"`
-	NoteName    string `json:"noteName,omitempty"`
-	Status      string `json:"status"`
-	Timestamp   string `json:"timestamp"`
+	Sequence           int    `json:"sequence"`
+	Procedure          string `json:"procedure"`
+	Protocol           string `json:"protocol"`
+	ContentType        string `json:"contentType"`
+	Owner              string `json:"owner"`
+	NoteName           string `json:"noteName,omitempty"`
+	Status             string `json:"status"`
+	GRPCStatus         int    `json:"grpcStatus"`
+	DeniedForeignOwner bool   `json:"deniedForeignOwner,omitempty"`
+	Timestamp          string `json:"timestamp"`
 }
 
 // OwnerSummary summarizes recorded owner gRPC calls for proof assertions.
@@ -82,14 +103,17 @@ type Owner struct {
 	ledgerPath string
 	mu         sync.Mutex
 	records    []RequestRecord
+	noteOwners map[string]map[string]struct{}
 }
 
 type traceKey struct{}
 
 type callTrace struct {
-	owner    string
-	noteName string
-	status   string
+	owner              string
+	noteName           string
+	status             string
+	grpcStatus         int
+	deniedForeignOwner bool
 }
 
 // StartOwner validates cfg, opens durable disk storage, and starts serving gRPC over HTTP/2 h2c.
@@ -100,8 +124,16 @@ func StartOwner(cfg OwnerConfig) (*Owner, error) {
 	if strings.TrimSpace(cfg.StateDir) == "" {
 		return nil, errors.New("grpcstore owner: StateDir is required")
 	}
-	notesStore, err := local.Open(filepath.Join(cfg.StateDir, "notes"))
+	notesDir := filepath.Join(cfg.StateDir, "notes")
+	notesStore, err := local.Open(notesDir)
 	if err != nil {
+		return nil, err
+	}
+	noteOwners, err := loadPersistedOwners(notesDir, notesStore)
+	if err != nil {
+		return nil, err
+	}
+	if err := seedOwnerStore(notesStore, cfg.SeedNotes, noteOwners); err != nil {
 		return nil, err
 	}
 	ledgerPath := cfg.LedgerPath
@@ -121,12 +153,125 @@ func StartOwner(cfg OwnerConfig) (*Owner, error) {
 		store:      notesStore,
 		ledgerPath: ledgerPath,
 		records:    records,
+		noteOwners: noteOwners,
 	}
 	owner.server = owner.buildHTTPServer()
 	go func() {
 		_ = owner.server.Serve(ln)
 	}()
 	return owner, nil
+}
+
+func loadPersistedOwners(notesDir string, store *local.Store) (map[string]map[string]struct{}, error) {
+	owners := map[string]map[string]struct{}{}
+	ownerEntries, err := os.ReadDir(notesDir)
+	if err != nil {
+		return nil, fmt.Errorf("grpcstore owner: read notes dir: %w", err)
+	}
+	for _, entry := range ownerEntries {
+		if !entry.IsDir() {
+			continue
+		}
+		if err := loadOwnerDir(notesDir, entry.Name(), store, owners); err != nil {
+			return nil, err
+		}
+	}
+	return owners, nil
+}
+
+func loadOwnerDir(notesDir, ownerHex string, store *local.Store, owners map[string]map[string]struct{}) error {
+	ownerBytes, err := hex.DecodeString(ownerHex)
+	if err != nil || len(ownerBytes) == 0 {
+		return nil
+	}
+	owner := string(ownerBytes)
+	noteEntries, err := os.ReadDir(filepath.Join(notesDir, ownerHex))
+	if err != nil {
+		return fmt.Errorf("grpcstore owner: read owner dir: %w", err)
+	}
+	for _, entry := range noteEntries {
+		if entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		idHex, ok := strings.CutSuffix(entry.Name(), ".json")
+		if !ok {
+			continue
+		}
+		idBytes, err := hex.DecodeString(idHex)
+		if err != nil || len(idBytes) == 0 {
+			continue
+		}
+		id := string(idBytes)
+		if _, err := store.Get(context.Background(), owner, id); err != nil {
+			return fmt.Errorf("grpcstore owner: load persisted note %q: %w", id, err)
+		}
+		addNoteOwner(owners, id, owner)
+	}
+	return nil
+}
+
+func validateSeedNote(seed SeedNote, index int) (ports.Note, error) {
+	owner := strings.TrimSpace(seed.Owner)
+	title := strings.TrimSpace(seed.Title)
+	if owner == "" || !noteIDPattern.MatchString(seed.ID) || title == "" ||
+		utf8.RuneCountInString(title) > maxTitleRunes || utf8.RuneCountInString(seed.Body) > maxBodyRunes {
+		return ports.Note{}, fmt.Errorf("grpcstore owner: invalid seed note at index %d", index)
+	}
+	createTime := seed.CreateTime.UTC()
+	if createTime.IsZero() {
+		createTime = time.Now().UTC()
+	}
+	return ports.Note{Owner: owner, ID: seed.ID, Title: title, Body: seed.Body, CreateTime: createTime}, nil
+}
+
+func seedOwnerStore(store *local.Store, seeds []SeedNote, owners map[string]map[string]struct{}) error {
+	validated := make([]ports.Note, 0, len(seeds))
+	for i, seed := range seeds {
+		note, err := validateSeedNote(seed, i)
+		if err != nil {
+			return err
+		}
+		validated = append(validated, note)
+	}
+	ctx := context.Background()
+	for _, note := range validated {
+		_, getErr := store.Get(ctx, note.Owner, note.ID)
+		switch {
+		case getErr == nil:
+		case errors.Is(getErr, ports.ErrNotFound):
+			if err := store.Put(ctx, note); err != nil {
+				return fmt.Errorf("grpcstore owner: seed note %q: %w", note.ID, err)
+			}
+		default:
+			return fmt.Errorf("grpcstore owner: check seed note %q: %w", note.ID, getErr)
+		}
+		addNoteOwner(owners, note.ID, note.Owner)
+	}
+	return nil
+}
+
+func addNoteOwner(owners map[string]map[string]struct{}, id, owner string) {
+	if owners[id] == nil {
+		owners[id] = map[string]struct{}{}
+	}
+	owners[id][owner] = struct{}{}
+}
+
+func (o *Owner) recordOwner(id, owner string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	addNoteOwner(o.noteOwners, id, owner)
+}
+
+func (o *Owner) hasForeignOwner(id, caller string) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for owner := range o.noteOwners[id] {
+		if owner != caller {
+			return true
+		}
+	}
+	return false
 }
 
 // Addr returns the listener's bound host:port.
@@ -232,6 +377,19 @@ func (o *Owner) recordMiddleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		if r.URL.Path != createNotePath && r.URL.Path != getNotePath {
+			writeGRPCUnimplemented(w)
+			o.appendRecord(RequestRecord{
+				Procedure:   r.URL.Path,
+				Protocol:    r.Proto,
+				ContentType: r.Header.Get("Content-Type"),
+				Owner:       strings.TrimSpace(r.Header.Get(OwnerHeader)),
+				Status:      "unimplemented",
+				GRPCStatus:  grpcStatusUnimplemented,
+				Timestamp:   time.Now().UTC().Format(time.RFC3339Nano),
+			})
+			return
+		}
 		trace := &callTrace{owner: strings.TrimSpace(r.Header.Get(OwnerHeader))}
 		ctx := context.WithValue(r.Context(), traceKey{}, trace)
 		next.ServeHTTP(w, r.WithContext(ctx))
@@ -240,15 +398,24 @@ func (o *Owner) recordMiddleware(next http.Handler) http.Handler {
 			status = "rejected"
 		}
 		o.appendRecord(RequestRecord{
-			Procedure:   r.URL.Path,
-			Protocol:    r.Proto,
-			ContentType: r.Header.Get("Content-Type"),
-			Owner:       trace.owner,
-			NoteName:    trace.noteName,
-			Status:      status,
-			Timestamp:   time.Now().UTC().Format(time.RFC3339Nano),
+			Procedure:          r.URL.Path,
+			Protocol:           r.Proto,
+			ContentType:        r.Header.Get("Content-Type"),
+			Owner:              trace.owner,
+			NoteName:           trace.noteName,
+			Status:             status,
+			GRPCStatus:         trace.grpcStatus,
+			DeniedForeignOwner: trace.deniedForeignOwner,
+			Timestamp:          time.Now().UTC().Format(time.RFC3339Nano),
 		})
 	})
+}
+
+func writeGRPCUnimplemented(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/grpc")
+	w.Header().Set("Grpc-Status", "12")
+	w.Header().Set("Grpc-Message", "unimplemented")
+	w.WriteHeader(http.StatusOK)
 }
 
 func (o *Owner) appendRecord(rec RequestRecord) {
@@ -331,6 +498,7 @@ func (h *noteHandler) CreateNote(ctx context.Context, req *notesv1.CreateNoteReq
 	owner, err := callerOwner(ctx)
 	if err != nil {
 		trace.status = "unauthenticated"
+		trace.grpcStatus = grpcStatusUnauthenticated
 		return nil, err
 	}
 	noteReq := req.GetNote()
@@ -338,11 +506,13 @@ func (h *noteHandler) CreateNote(ctx context.Context, req *notesv1.CreateNoteReq
 	body := noteReq.GetBody()
 	if title == "" || utf8.RuneCountInString(title) > maxTitleRunes || utf8.RuneCountInString(body) > maxBodyRunes {
 		trace.status = "invalid_argument"
+		trace.grpcStatus = grpcStatusInvalidArgument
 		return nil, connect.NewError(connect.CodeInvalidArgument, "invalid note")
 	}
 	id, err := resolveCreateID(noteReq.GetName())
 	if err != nil {
 		trace.status = "invalid_argument"
+		trace.grpcStatus = grpcStatusInvalidArgument
 		return nil, err
 	}
 	createTime := time.Now().UTC()
@@ -352,11 +522,14 @@ func (h *noteHandler) CreateNote(ctx context.Context, req *notesv1.CreateNoteReq
 	note := ports.Note{Owner: owner, ID: id, Title: title, Body: body, CreateTime: createTime}
 	if err := h.owner.store.Put(ctx, note); err != nil {
 		trace.status = "unavailable"
+		trace.grpcStatus = grpcStatusUnavailable
 		return nil, connect.NewError(connect.CodeUnavailable, "store unavailable")
 	}
+	h.owner.recordOwner(id, owner)
 	protoNote := noteToProto(note)
 	trace.noteName = protoNote.GetName()
 	trace.status = "ok"
+	trace.grpcStatus = grpcStatusOK
 	return &notesv1.CreateNoteResponse{Note: protoNote}, nil
 }
 
@@ -365,26 +538,32 @@ func (h *noteHandler) GetNote(ctx context.Context, req *notesv1.GetNoteRequest) 
 	owner, err := callerOwner(ctx)
 	if err != nil {
 		trace.status = "unauthenticated"
+		trace.grpcStatus = grpcStatusUnauthenticated
 		return nil, err
 	}
 	id, ok := parseNoteName(req.GetName())
 	if !ok {
 		trace.status = "invalid_argument"
+		trace.grpcStatus = grpcStatusInvalidArgument
 		return nil, connect.NewError(connect.CodeInvalidArgument, "invalid note name")
 	}
 	note, err := h.owner.store.Get(ctx, owner, id)
 	if errors.Is(err, ports.ErrNotFound) {
 		trace.noteName = namePrefix + id
 		trace.status = "not_found"
+		trace.grpcStatus = grpcStatusNotFound
+		trace.deniedForeignOwner = h.owner.hasForeignOwner(id, owner)
 		return nil, connect.NewError(connect.CodeNotFound, "note not found")
 	}
 	if err != nil {
 		trace.status = "unavailable"
+		trace.grpcStatus = grpcStatusUnavailable
 		return nil, connect.NewError(connect.CodeUnavailable, "store unavailable")
 	}
 	protoNote := noteToProto(note)
 	trace.noteName = protoNote.GetName()
 	trace.status = "ok"
+	trace.grpcStatus = grpcStatusOK
 	return &notesv1.GetNoteResponse{Note: protoNote}, nil
 }
 

@@ -90,3 +90,4 @@
 //bff/cmd/bff-dev:bff_dev_test build-test
 //web/e2e:grpc_media_test e2e
 //web/e2e:grpc_save_reopen_e2e_test e2e
+//web/e2e:notes_privacy_e2e_test e2e
