@@ -119,13 +119,20 @@ image_load(
     target_compatible_with = LINUX_AMD64,
 )
 
-# The image witness (spec 009 FR-007). It reads the layout the image target names.
+# The image witness (spec 009 FR-007) and declarative size-budget gate (Row 110).
+# It reads the layout the image target names and enforces bff/cmd/bff/image_budget.json.
 go_test(
     name = "image_test",
     size = "small",
     srcs = ["image_test.go"],
-    data = [":image"],
-    env = {"IMAGE": "$(rlocationpath :image)"},
+    data = [
+        "image_budget.json",
+        ":image",
+    ],
+    env = {
+        "IMAGE": "$(rlocationpath :image)",
+        "IMAGE_BUDGET": "$(rlocationpath image_budget.json)",
+    },
     target_compatible_with = LINUX_AMD64,
 )
 
