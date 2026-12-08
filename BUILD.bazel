@@ -475,3 +475,14 @@ py_test(
     env = {"FFMPEG": "$(rootpath @playwright_ffmpeg//:ffmpeg-linux)"},
     main = "tools/ci/tests/test_story_evidence.py",
 )
+
+py_test(
+    name = "cited_paths_test",
+    size = "small",
+    srcs = ["tools/checks/cited_paths_test.py"],
+    data = [
+        "tools/checks/cited_paths.py",
+        "tools/checks/cited_paths.sh",
+    ],
+    main = "tools/checks/cited_paths_test.py",
+)

@@ -85,6 +85,7 @@
 //:publish_runtime_test build-test
 //:web_video_evidence_script_test build-test
 //:story_evidence_producer_test build-test
+//:cited_paths_test build-test
 //bff/testing/grpcstore:grpcstore_test build-test
 //bff/testing/grpcstore/cmd:cmd_test build-test
 //bff/cmd/bff-dev:bff_dev_test build-test
