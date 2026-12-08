@@ -124,16 +124,12 @@ run "the_browser_may_call_and_the_application_verifies" {
   command = plan
 
   assert {
-    condition     = google_cloud_run_v2_service_iam_member.public_invoker.role == "roles/run.invoker" && google_cloud_run_v2_service_iam_member.public_invoker.member == "allUsers"
-    error_message = "ingress is open to the browser; the application verifies each bearer token"
+    condition     = google_cloud_run_v2_service.bff.invoker_iam_disabled == true && google_cloud_run_v2_service.bff.iap_enabled != true
+    error_message = "public web+BFF uses invoker_iam_disabled without allUsers or IAP; the application verifies each bearer token"
   }
   assert {
     condition     = google_cloud_run_v2_service.bff.name == "bff" && google_cloud_run_v2_service.bff.ingress == "INGRESS_TRAFFIC_ALL"
     error_message = "the planned Cloud Run service inventory must include bff with ingress open to all traffic"
-  }
-  assert {
-    condition     = google_cloud_run_v2_service_iam_member.public_invoker.name == google_cloud_run_v2_service.bff.name && google_cloud_run_v2_service_iam_member.public_invoker.location == google_cloud_run_v2_service.bff.location && google_cloud_run_v2_service_iam_member.public_invoker.project == google_cloud_run_v2_service.bff.project
-    error_message = "the planned IAM inventory must bind public invoker directly to the planned bff service"
   }
   assert {
     condition     = google_cloud_run_v2_service.bff.template[0].containers[0].image == "example-region1-docker.example.invalid/example-bff-hosted-000000/bff@sha256:0000000000000000000000000000000000000000000000000000000000000000"

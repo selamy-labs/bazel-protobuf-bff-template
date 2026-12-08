@@ -7,7 +7,6 @@ load("@npm//:prettier/package_json.bzl", prettier_bin = "bin")
 load("@rules_python//python:defs.bzl", "py_test")
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
-load("//:tools/checks/unused_targets.bzl", "unused_targets_witness")
 load("//tools/hooks:tools.bzl", "QUALITY_TOOLS")
 
 exports_files(
@@ -242,8 +241,8 @@ sh_test(
     ],
 )
 
-# The Python lint witness (spec 011 FR-017): the pinned ruff over a planted tree, an unused import and an
-# unformatted file named, the corrected control, a nearer configuration ignored, the setup failures.
+# The Python lint witness (spec 011 FR-017): the pinned ruff over a planted tree, naming F401, C901, PLR, PT,
+# and format findings, ratchet ceilings, the corrected control, a nearer configuration ignored, and setup refusals.
 sh_test(
     name = "python_lint_test",
     size = "small",
@@ -251,12 +250,16 @@ sh_test(
     args = [
         "$(rootpath tools/checks/python_lint.sh)",
         "$(rootpath @bff_template_quality//tools:ruff)",
+        "$(rootpath @bff_template_quality//tools:yq)",
         "$(rootpath ruff.toml)",
+        "$(rootpath @bff_template_quality//:python_ruff_ratchet.json)",
     ],
     data = [
         "ruff.toml",
         "tools/checks/python_lint.sh",
+        "@bff_template_quality//:python_ruff_ratchet.json",
         "@bff_template_quality//tools:ruff",
+        "@bff_template_quality//tools:yq",
     ],
 )
 
@@ -278,7 +281,21 @@ sh_test(
     ],
 )
 
-unused_targets_witness(name = "unused_targets_test")
+# The Bazel unused-targets witness: planted unreachable rule targets rejected, corrected control passes,
+# real repository allowlist validated, and malformed/wildcard/unjustified allowlists refused with 11.
+sh_test(
+    name = "unused_targets_test",
+    size = "small",
+    srcs = ["tools/checks/unused_targets_test.sh"],
+    args = [
+        "$(rootpath tools/checks/unused_targets.sh)",
+        "$(rootpath tools/checks/unused_targets.allow)",
+    ],
+    data = [
+        "tools/checks/unused_targets.allow",
+        "tools/checks/unused_targets.sh",
+    ],
+)
 
 sh_test(
     name = "deadcode_go_test",

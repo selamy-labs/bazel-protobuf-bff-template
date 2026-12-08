@@ -1,5 +1,6 @@
 // Story #65 / Task #66 acceptance witness: owner reopen, second-identity privacy refusal,
 // owner gRPC wire assertions, Playwright + CLI proof, and video/GIF/Bright Ratio artifacts.
+import { randomBytes } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import http2 from "node:http2";
 import { tmpdir } from "node:os";
@@ -353,6 +354,7 @@ test("owner reopens notes across browser and cli while second seeded identity ge
   let browser;
   let context;
   try {
+    const bffToken = randomBytes(16).toString("hex");
     site = await serve(webDist, 0, "/");
     owner = await startReadyProcess({
       binary: grpcOwnerBin,
@@ -360,6 +362,7 @@ test("owner reopens notes across browser and cli while second seeded identity ge
         `--addr=${await allocateLoopbackAddr()}`,
         `--state-dir=${stateDir}`,
         `--ledger-path=${wireLogPath}`,
+        `--bff-token=${bffToken}`,
         `--seed-json=${JSON.stringify([SEEDED_OWNER_NOTE, SEEDED_FOREIGN_NOTE])}`,
       ],
       name: "fake-notes-grpc",
@@ -368,6 +371,7 @@ test("owner reopens notes across browser and cli while second seeded identity ge
       binary: bffBin,
       allowedOrigin: site.origin,
       grpcEndpoint: owner.ready.endpoint,
+      grpcToken: bffToken,
     });
     site.setBffUrl(bff.bffUrl);
 

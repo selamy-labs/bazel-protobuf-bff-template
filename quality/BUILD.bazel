@@ -4,6 +4,7 @@ exports_files(
         "multitool.lock.json",
         "mutation_equivalents.json",
         "mutation_floors.json",
+        "python_ruff_ratchet.json",
         "registry.textproto",
         "rules.textproto",
     ],

@@ -279,18 +279,19 @@ checks {
 }
 
 # Python lint and format (spec 011 FR-017): the pinned ruff over the first-party Python with the repository's own
-# configuration, at pre-commit and full. A finding is fixed in the file.
+# configuration (E, F, W, I, B, UP, C901 max-complexity 10, PLR, PT) and explicit fail-closed ratchet for pre-existing
+# PLR/PT findings, at pre-commit, pre-push, and full. Any new finding fails closed.
 checks {
   id: "python-lint"
   shard: "policy"
   tool: "RUFF"
-  selector { include: "\\.py$" context: "^ruff\\.toml$" }
-  stages: [STAGE_PRE_COMMIT, STAGE_FULL]
+  selector { include: "\\.py$" context: "^ruff\\.toml$" context: "^quality/python_ruff_ratchet\\.json$" }
+  stages: [STAGE_PRE_COMMIT, STAGE_PRE_PUSH, STAGE_FULL]
   classification: CLASSIFICATION_GUARANTEE
   kind: KIND_NATIVE
   timeout_seconds: 300
   summary: true
-  command: ["tools/checks/python_lint.sh", "{RUFF}", "{root}", "ruff.toml", "{list}"]
+  command: ["tools/checks/python_lint.sh", "{RUFF}", "{YQ}", "{root}", "ruff.toml", "quality/python_ruff_ratchet.json", "{list}"]
   witness: "//:python_lint_test"
 }
 
@@ -311,17 +312,25 @@ checks {
   witness: "//:duplication_ts_test"
 }
 
+# Bazel target reachability: standard `bazel query` verifying every first-party non-manual rule target in //...
+# and @bff_template_quality//... is reachable from a *_test / test_suite target or a justified entry in
+# tools/checks/unused_targets.allow. Whole-graph context, so pre-push (when Bazel files change) and full.
 checks {
   id: "unused-targets"
   shard: "policy"
-  stages: [STAGE_FULL]
+  selector {
+    include: "(^|/)(BUILD|BUILD\\.bazel|MODULE\\.bazel|REPO\\.bazel)$"
+    include: "\\.bzl$"
+    include: "^tools/checks/unused_targets\\.(sh|allow)$"
+  }
+  stages: [STAGE_PRE_PUSH, STAGE_FULL]
   classification: CLASSIFICATION_GUARANTEE
   kind: KIND_NATIVE
   timeout_seconds: 300
-  after_bazel: true
   exclusive: true
+  after_bazel: true
   summary: true
-  command: ["tools/checks/unused_targets.sh", "{bazel_client}"]
+  command: ["tools/checks/unused_targets.sh", "{bazel_client}", "tools/checks/unused_targets.allow"]
   witness: "//:unused_targets_test"
 }
 
@@ -341,7 +350,7 @@ checks {
   exclusive: true
   needs_network: true
   summary: true
-  command: ["tools/checks/deadcode_go.sh", "{bazel_client}", "{isolation}", "{DEADCODE}", "{GO}", "{root}", "{list}", "//api:notes_go_gen //api:notes_connect_go_gen @bff_template_quality//proto:registry_go_gen"]
+  command: ["tools/checks/deadcode_go.sh", "{bazel_client}", "{isolation}", "{DEADCODE}", "{GO}", "{root}", "{list}", "//api:auth_go_gen //api:auth_connect_go_gen //api:notes_go_gen //api:notes_connect_go_gen @bff_template_quality//proto:registry_go_gen"]
   witness: "//:deadcode_go_test"
 }
 

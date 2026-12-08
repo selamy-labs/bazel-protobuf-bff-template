@@ -1,0 +1,26 @@
+# Explicit, justified allowlist for the Bazel unused-target reachability gate (tools/checks/unused_targets.sh).
+# Every non-manual rule target in //... and @bff_template_quality//... must be reachable via deps() from a
+# *_test or test_suite target, or from one of the justified entry-point or macro-generated targets listed below.
+#
+# Format: <canonical Bazel label><TAB><justification>
+# Wildcards (..., :*, all), empty reasons, duplicates, and nonexistent targets are refused fail-closed.
+
+# Documented CLI / developer / CI / release entry points (not themselves *_test rules):
+//:dev	Documented local development server entry point (bazel run //:dev; reaches //tools/dev:dev)
+//tools/hooks:install	Documented prek hook installer entry point (bazel run //tools/hooks:install; installs prek hooks and prebuilds pinned hook tools)
+//web/e2e:image_runtime	CI live-image runtime acceptance entry point invoked by tools/checks/image_runtime.sh (reaches //bff/cmd/bff:image_archive, //bff/cmd/bff:image_tarball, //web/e2e:issuer)
+//web/e2e:record_video_evidence	CI browser video evidence recorder entry point invoked by tools/checks/web_video_evidence.sh
+//tools/dev/record:capture	Local demo recording capture entry point invoked by tools/dev/record.sh
+//tools/otel:smoke	Local OTel smoke verification driver documented in tools/otel/README.md
+//tools/otel:view	Local OTel collector/viewer entry point documented in tools/otel/README.md
+@bff_template_quality//hooks:install	Exported hook installer binary in reusable @bff_template_quality module (quality/hooks/BUILD.bazel)
+@bff_template_quality//hooks:pin	Exported quality-pin check binary in reusable @bff_template_quality module (quality/rules.textproto)
+
+# Macro-generated @aspect_rules_ts ts_project companion filegroups (output_group = "types"):
+//api:auth_ts_types	Macro-generated ts_project types filegroup for //api:auth_ts
+//api:notes_ts_types	Macro-generated ts_project types filegroup for //api:notes_ts
+//web/app:app_types	Macro-generated ts_project types filegroup for //web/app:app
+//web/app/signin:signin_types	Macro-generated ts_project types filegroup for //web/app/signin:signin
+//web/app/signin:signin_test_types	Macro-generated ts_project types filegroup for //web/app/signin:signin_test
+//web/client:client_types	Macro-generated ts_project types filegroup for //web/client:client
+//web/client:client_test_types	Macro-generated ts_project types filegroup for //web/client:client_test

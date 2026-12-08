@@ -75,6 +75,11 @@ run "production_trigger_declares_narrow_required_capabilities_and_forbids_self_t
     condition     = google_storage_bucket_iam_member.state_objects.role == "roles/storage.objectUser" && google_storage_bucket_iam_member.state_objects.condition[0].expression == "resource.type == 'storage.googleapis.com/Object' && resource.name.startsWith('projects/_/buckets/example-bff-hosted-000000-tfstate/objects/bff-template/prod/service/')"
     error_message = "Production deployer OpenTofu state object access must be CEL-scoped strictly to objects under the dedicated state prefix."
   }
+
+  assert {
+    condition     = toset(google_project_iam_custom_role.run_audit.permissions) == toset(["run.services.list", "run.services.get", "run.services.getIamPolicy"]) && contains(google_cloudbuild_trigger.production.build[0].step[0].env, "BFF_OWNER_SERVICES=[]")
+    error_message = "Production trigger must pass BFF_OWNER_SERVICES and grant read-only Cloud Run audit permissions."
+  }
 }
 
 run "rejects_state_bucket_reusing_notes_bucket" {
@@ -110,5 +115,17 @@ run "rejects_runtime_sa_reusing_production_deployer" {
 
   expect_failures = [
     google_service_account_iam_member.production_runtime_user,
+  ]
+}
+
+run "rejects_owner_services_naming_bff" {
+  command = plan
+
+  variables {
+    owner_services = ["bff"]
+  }
+
+  expect_failures = [
+    google_cloudbuild_trigger.production,
   ]
 }

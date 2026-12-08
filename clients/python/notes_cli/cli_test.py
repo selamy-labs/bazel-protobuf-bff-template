@@ -15,6 +15,7 @@ import unittest
 from pathlib import Path
 
 from bff_dev import BffDevInstance, free_port, required_env
+from bff_only import check_python_client_file, check_python_client_source
 
 
 class _SilentHTTPServer(http.server.ThreadingHTTPServer):
@@ -456,6 +457,49 @@ class NotesCliTest(unittest.TestCase):
                 self.assertEqual(doc["error"]["message"], expected_msg)
                 self.assertEqual(doc["error"]["violations"], [])
 
+    @staticmethod
+    def _serve_truncated(listener: socket.socket) -> None:
+        try:
+            conn, _ = listener.accept()
+        except OSError:
+            return
+        with conn:
+            conn.settimeout(2.0)
+            # Drain the entire HTTP request (headers + body) before closing so the kernel sends a clean
+            # FIN after the truncated response instead of RST from unread request bytes.
+            buf = b""
+            while b"\r\n\r\n" not in buf:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    break
+                buf += chunk
+            head, _, body_so_far = buf.partition(b"\r\n\r\n")
+            content_length = 0
+            for raw_line in head.split(b"\r\n")[1:]:
+                name, _, val = raw_line.partition(b":")
+                if name.strip().lower() == b"content-length":
+                    content_length = int(val.strip())
+            remaining = content_length - len(body_so_far)
+            while remaining > 0:
+                chunk = conn.recv(min(4096, remaining))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+            # Declare 64 response bytes, write only 4, then half-close cleanly to trigger IncompleteRead.
+            header = (
+                b"HTTP/1.1 200 OK\r\n"
+                b"Content-Type: application/proto\r\n"
+                b"Content-Length: 64\r\n"
+                b"Connection: close\r\n"
+                b"\r\n"
+                b"\x0a\x02hi"
+            )
+            conn.sendall(header)
+            try:
+                conn.shutdown(socket.SHUT_WR)
+            except OSError:
+                pass
+
     def test_interrupted_response_read_fails_as_typed_rpc_error(self) -> None:
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -464,49 +508,7 @@ class NotesCliTest(unittest.TestCase):
         listener.settimeout(5.0)
         port = int(listener.getsockname()[1])
 
-        def _serve_truncated() -> None:
-            try:
-                conn, _ = listener.accept()
-            except OSError:
-                return
-            with conn:
-                conn.settimeout(2.0)
-                # Drain the entire HTTP request (headers + body) before closing so the kernel sends a clean
-                # FIN after the truncated response instead of RST from unread request bytes.
-                buf = b""
-                while b"\r\n\r\n" not in buf:
-                    chunk = conn.recv(4096)
-                    if not chunk:
-                        break
-                    buf += chunk
-                head, _, body_so_far = buf.partition(b"\r\n\r\n")
-                content_length = 0
-                for raw_line in head.split(b"\r\n")[1:]:
-                    name, _, val = raw_line.partition(b":")
-                    if name.strip().lower() == b"content-length":
-                        content_length = int(val.strip())
-                remaining = content_length - len(body_so_far)
-                while remaining > 0:
-                    chunk = conn.recv(min(4096, remaining))
-                    if not chunk:
-                        break
-                    remaining -= len(chunk)
-                # Declare 64 response bytes, write only 4, then half-close cleanly to trigger IncompleteRead.
-                header = (
-                    b"HTTP/1.1 200 OK\r\n"
-                    b"Content-Type: application/proto\r\n"
-                    b"Content-Length: 64\r\n"
-                    b"Connection: close\r\n"
-                    b"\r\n"
-                    b"\x0a\x02hi"
-                )
-                conn.sendall(header)
-                try:
-                    conn.shutdown(socket.SHUT_WR)
-                except OSError:
-                    pass
-
-        thread = threading.Thread(target=_serve_truncated, daemon=True)
+        thread = threading.Thread(target=self._serve_truncated, args=(listener,), daemon=True)
 
         def _cleanup() -> None:
             listener.close()
@@ -574,6 +576,12 @@ class NotesCliTest(unittest.TestCase):
         proc.wait(timeout=5)
         already_exited.stop()
         self.assertIsNone(already_exited._proc)
+
+    def test_cli_source_is_strictly_bff_only_over_connect(self) -> None:
+        assert check_python_client_file(required_env("NOTES_CLI_SRC")) == []
+        assert check_python_client_source("import urllib.request\n")
+        assert check_python_client_source("from http import client\n")
+        assert check_python_client_source('URL = "https://thirdparty.example.invalid/api"\n')
 
 
 if __name__ == "__main__":

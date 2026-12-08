@@ -15,6 +15,19 @@ const types = {
   ".css": "text/css",
 };
 
+function contentSecurityPolicy(bffUrl) {
+  const connectSrc = bffUrl === "" ? "'self'" : `'self' ${new URL(bffUrl).origin}`;
+  return `default-src 'none'; script-src 'self'; style-src 'self'; connect-src ${connectSrc}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
+}
+
+function securityHeaders(config) {
+  return {
+    "Content-Security-Policy": contentSecurityPolicy(config.bffUrl),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+  };
+}
+
 export async function serve(root, port, basePath) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
     throw new Error(`serve: port must be a whole number from 0 (ephemeral) to 65535, not ${port}`);
@@ -34,7 +47,9 @@ export async function serve(root, port, basePath) {
     }
     const under = url.pathname.slice(basePath.length);
     if (under === "config.json") {
-      response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(config));
+      response
+        .writeHead(200, { "Content-Type": "application/json", ...securityHeaders(config) })
+        .end(JSON.stringify(config));
       return;
     }
     const file = path.resolve(base, under === "" ? "index.html" : under);
@@ -47,6 +62,7 @@ export async function serve(root, port, basePath) {
       response
         .writeHead(200, {
           "Content-Type": types[path.extname(file)] ?? "application/octet-stream",
+          ...securityHeaders(config),
         })
         .end(body);
     } catch {

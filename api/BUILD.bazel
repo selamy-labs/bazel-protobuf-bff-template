@@ -6,7 +6,12 @@ load("@rules_python//python:defs.bzl", "py_library")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//tools/proto:defs.bzl", "buf_generate", "py_proto_connect_generate")
 
-exports_files(["template/notes/v1/notes.proto"])
+exports_files([
+    "template/auth/v1/auth.proto",
+    "template/notes/v1/notes.proto",
+])
+
+AUTH_SCHEMA = "template/auth/v1/auth.proto"
 
 SCHEMA = "template/notes/v1/notes.proto"
 
@@ -87,6 +92,78 @@ ts_project(
     tsconfig = "//:tsconfig",
     visibility = ["//web:__subpackages__"],
     deps = ["//:node_modules/@bufbuild/protobuf"],
+)
+
+buf_generate(
+    name = "auth_go_gen",
+    outs = ["template/auth/v1/auth.pb.go"],
+    opts = ["paths=source_relative"],
+    plugin = "@org_golang_google_protobuf//cmd/protoc-gen-go",
+    schema = AUTH_SCHEMA,
+    schema_path = AUTH_SCHEMA,
+)
+
+go_library(
+    name = "auth_go",
+    srcs = [":auth_go_gen"],
+    importpath = "example.com/bfftemplate/api/template/auth/v1",
+    visibility = [
+        "//bff:__subpackages__",
+        "//web/e2e:__pkg__",
+    ],
+    deps = [
+        "@build_buf_gen_go_bufbuild_protovalidate_protocolbuffers_go//buf/validate",
+        "@org_golang_google_protobuf//reflect/protoreflect",
+        "@org_golang_google_protobuf//runtime/protoimpl",
+    ],
+)
+
+buf_generate(
+    name = "auth_connect_go_gen",
+    outs = ["template/auth/v1/authv1connect/auth.connect.go"],
+    opts = ["paths=source_relative"],
+    plugin = "@com_connectrpc_connect_v2//cmd/protoc-gen-connect-go",
+    schema = AUTH_SCHEMA,
+    schema_path = AUTH_SCHEMA,
+)
+
+go_library(
+    name = "auth_connect_go",
+    srcs = [":auth_connect_go_gen"],
+    importpath = "example.com/bfftemplate/api/template/auth/v1/authv1connect",
+    visibility = [
+        "//bff:__subpackages__",
+        "//web/e2e:__pkg__",
+    ],
+    deps = [
+        ":auth_go",
+        "@com_connectrpc_connect_v2//:connect",
+    ],
+)
+
+buf_generate(
+    name = "auth_ts_gen",
+    outs = ["template/auth/v1/auth_pb.ts"],
+    opts = [
+        "import_extension=js",
+        "target=ts",
+    ],
+    plugin = ":protoc_gen_es",
+    schema = AUTH_SCHEMA,
+    schema_path = AUTH_SCHEMA,
+)
+
+ts_project(
+    name = "auth_ts",
+    srcs = ["template/auth/v1/auth_pb.ts"],
+    declaration = True,
+    transpiler = "tsc",
+    tsconfig = "//:tsconfig",
+    visibility = ["//web:__subpackages__"],
+    deps = [
+        ":notes_ts",
+        "//:node_modules/@bufbuild/protobuf",
+    ],
 )
 
 py_proto_connect_generate(

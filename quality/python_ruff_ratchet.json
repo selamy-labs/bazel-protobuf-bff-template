@@ -1,0 +1,67 @@
+{
+  "measured_at": "e13955e4489d666ae812381b4ffcf8f3d2f2f349",
+  "max_complexity": 10,
+  "ratchet": {
+    "clients/python/notes_cli/cli_test.py": {
+      "PT009": 59,
+      "PT027": 3
+    },
+    "clients/python/notes_cli/main.py": {
+      "PLR0911": 1,
+      "PLR2004": 2
+    },
+    "clients/python/notes_tui/tui_test.py": {
+      "PLR0915": 1,
+      "PT009": 79
+    },
+    "deploy/gcp/cd/execute.py": {
+      "PLR0913": 1,
+      "PLR2004": 3,
+      "PT018": 1
+    },
+    "deploy/gcp/cd/plan_guard.py": {
+      "PLR0913": 1
+    },
+    "deploy/gcp/cd/tests/test_cd.py": {
+      "PT018": 1,
+      "PT027": 7
+    },
+    "deploy/gcp/release/gate.py": {
+      "PLR0913": 2,
+      "PLR2004": 1
+    },
+    "deploy/gcp/release/tests/test_release.py": {
+      "PLR0913": 3,
+      "PT009": 59,
+      "PT018": 2,
+      "PT027": 9
+    },
+    "deploy/gcp/release/verify_runtime_evidence.py": {
+      "PLR0913": 2
+    },
+    "deploy/gcp/smoke/tests/test_smoke.py": {
+      "PT009": 6,
+      "PT018": 1,
+      "PT027": 11
+    },
+    "deploy/gcp/smoke/verify_deployed.py": {
+      "PLR0913": 2,
+      "PLR2004": 6
+    },
+    "tools/ci/story_evidence.py": {
+      "PLR2004": 5
+    },
+    "tools/ci/tests/test_story_evidence.py": {
+      "PT009": 11
+    },
+    "tools/dev/record/assemble.py": {
+      "PLR2004": 1
+    },
+    "tools/release/inventory_tables.py": {
+      "PLR2004": 1
+    },
+    "tools/release/verify_handoff.py": {
+      "PLR0913": 1
+    }
+  }
+}

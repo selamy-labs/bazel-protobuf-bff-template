@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	connect "connectrpc.com/connect/v2"
@@ -22,13 +23,17 @@ import (
 type Store struct {
 	client    notesv1connect.NoteServiceClient
 	transport *http.Transport
+	token     string
 }
 
-// Open validates that endpoint is a loopback http://host:port URL and constructs a gRPC Store client.
-func Open(endpoint string) (*Store, error) {
+// Open validates that endpoint is a loopback http://host:port URL and constructs a BFF-authenticated gRPC Store client.
+func Open(endpoint, callerToken string) (*Store, error) {
 	normalized, err := normalizeLoopbackEndpoint(endpoint)
 	if err != nil {
 		return nil, err
+	}
+	if strings.TrimSpace(callerToken) == "" {
+		return nil, errors.New("grpc caller token is required")
 	}
 	protocols := new(http.Protocols)
 	protocols.SetUnencryptedHTTP2(true)
@@ -44,7 +49,7 @@ func Open(endpoint string) (*Store, error) {
 			connecthttp.NewTransport(httpClient, normalized, connecthttp.WithGRPC()),
 		),
 	)
-	return &Store{client: client, transport: transport}, nil
+	return &Store{client: client, transport: transport, token: strings.TrimSpace(callerToken)}, nil
 }
 
 // Put writes note to the downstream Notes gRPC owner.
@@ -52,7 +57,7 @@ func (s *Store) Put(ctx context.Context, note ports.Note) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	reqCtx := withOwner(ctx, note.Owner)
+	reqCtx := withBFFCaller(ctx, note.Owner, s.token)
 	_, err := s.client.CreateNote(reqCtx, &notesv1.CreateNoteRequest{
 		Note: &notesv1.Note{
 			Name:       namePrefix + note.ID,
@@ -69,7 +74,7 @@ func (s *Store) Get(ctx context.Context, owner, id string) (ports.Note, error) {
 	if err := ctx.Err(); err != nil {
 		return ports.Note{}, err
 	}
-	reqCtx := withOwner(ctx, owner)
+	reqCtx := withBFFCaller(ctx, owner, s.token)
 	resp, err := s.client.GetNote(reqCtx, &notesv1.GetNoteRequest{Name: namePrefix + id})
 	if err != nil {
 		return ports.Note{}, mapRPCError(ctx, err)
@@ -88,9 +93,10 @@ func (s *Store) Get(ctx context.Context, owner, id string) (ports.Note, error) {
 	}, nil
 }
 
-func withOwner(ctx context.Context, owner string) context.Context {
+func withBFFCaller(ctx context.Context, owner, callerToken string) context.Context {
 	reqCtx, info := connect.NewClientContext(ctx)
 	info.RequestHeader().Set(OwnerHeader, owner)
+	info.RequestHeader().Set(CallerTokenHeader, callerToken)
 	return reqCtx
 }
 

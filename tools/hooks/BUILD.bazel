@@ -24,6 +24,7 @@ sh_binary(
         "@bff_template_quality//tools:ruff",
         "@bff_template_quality//tools:shellcheck",
         "@bff_template_quality//tools:typos",
+        "@bff_template_quality//tools:yq",
         "@bff_template_quality//tools:zizmor",
         "@go_sdk//:bin/gofmt",
         "@protovalidate_proto//file",

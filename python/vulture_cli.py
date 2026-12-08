@@ -53,6 +53,9 @@ def _names(s: ast.Assign | ast.AnnAssign) -> list[ast.Name]:
     return [t for t in (s.targets if isinstance(s, ast.Assign) else (s.target,)) if isinstance(t, ast.Name)]
 
 
+_MIN_BINDING_PARTS = 2
+
+
 def _binding_actions(cls: ast.ClassDef) -> set[str]:
     out: set[str] = set()
     for s in cls.body:
@@ -60,9 +63,12 @@ def _binding_actions(cls: ast.ClassDef) -> set[str]:
         if not (isinstance(val, (ast.List, ast.Tuple)) and any(t.id == "BINDINGS" for t in _names(s))):
             continue
         for e in val.elts:
-            a = e.elts[1] if isinstance(e, (ast.Tuple, ast.List)) and len(e.elts) >= 2 else None
+            a = e.elts[1] if isinstance(e, (ast.Tuple, ast.List)) and len(e.elts) >= _MIN_BINDING_PARTS else None
             if isinstance(e, ast.Call):
-                a = next((k.value for k in e.keywords if k.arg == "action"), e.args[1] if len(e.args) >= 2 else None)
+                a = next(
+                    (k.value for k in e.keywords if k.arg == "action"),
+                    e.args[1] if len(e.args) >= _MIN_BINDING_PARTS else None,
+                )
             if isinstance(a, ast.Constant) and isinstance(a.value, str):
                 out.add(f"action_{a.value}")
     return out

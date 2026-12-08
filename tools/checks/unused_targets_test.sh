@@ -1,33 +1,128 @@
 #!/usr/bin/env bash
-# Witness for unused_targets.sh: evaluates shared query templates from unused_targets.bzl through real
-# Bazel genquery targets over planted/clean graphs, verifies unused_targets.sh runs those exact full-repo
-# queries and reports real unreachable targets (1), passes clean (0), and refuses invalid inputs (11).
+# Witness for unused_targets.sh: proves planted unreachable rule targets (go_library, filegroup)
+# fail closed with exit 1 and actionable diagnostics, the corrected control passes with its
+# measurement, the real repository allowlist parses cleanly, and setup/allowlist/query defects
+# refuse with exit 11.
+#
+#   unused_targets_test.sh <unused_targets.sh> <unused_targets.allow>
 set -euo pipefail
-script="$PWD/$1"; defs="$PWD/$2"; roots_file="$PWD/$3"; planted_file="$PWD/$4"; clean_file="$PWD/$5"
-work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
-read_tmpl() { sed -nE 's/^'"$1"' = '\''(.*)'\''$/\1/p' "$defs"; }
-r='//...'; q='@bff_template_quality//...'
-want_roots="$(read_tmpl ROOTS_EXPR_TEMPLATE)"; want_roots="${want_roots//\{ROOT\}/$r}"; want_roots="${want_roots//\{QUALITY\}/$q}"
-want_unused="$(read_tmpl UNUSED_EXPR_TEMPLATE)"; want_unused="${want_unused//\{ROOT\}/$r}"; want_unused="${want_unused//\{QUALITY\}/$q}"; want_unused="${want_unused//\{ROOTS\}/$want_roots}"
-[[ -n "$want_roots" && "$want_unused" == *"except deps("* && "$want_unused" != *"{"* ]] || { echo "FAIL unexpanded query template"; exit 1; }
-printf '%s' "$want_roots" >"$work/want_roots"; printf '%s' "$want_unused" >"$work/want_unused"
-make_replay() {
-  printf "#!/usr/bin/env bash\nset -euo pipefail\n[[ \$# -eq 2 && \"\$1\" == \"query\" ]] || { echo \"unsupported bazel invocation: \$*\" >&2; exit 2; }\n[[ \"\$2\" == \"\$(cat \"%s\")\" ]] && { cat \"%s\"; exit %s; }\n[[ \"\$2\" == \"\$(cat \"%s\")\" ]] && { cat \"%s\"; exit %s; }\necho \"unsupported or malformed query: \$2\" >&2; exit 2\n" "$work/want_roots" "$2" "${4:-0}" "$work/want_unused" "$3" "${5:-0}" >"$1"
-  chmod +x "$1"
-}
+script="$PWD/$1"
+repo_allow="$PWD/$2"
+work="$(mktemp -d)"
+trap 'rm -rf "${work:?}"' EXIT
 failures=0
-expect_with() {
-  local rc=0 out; out="$("$2" "$3" 2>&1)" || rc=$?
-  if [[ "$rc" == "$4" && "$out" == *"$5"* && ( -z "${6:-}" || "$out" != *"${6:-}"* ) ]]; then echo "ok   $1"; else echo "FAIL $1: exit $rc: $out"; failures=$((failures + 1)); fi
+fail() { echo "FAIL $1" >&2; failures=$((failures + 1)); }
+
+# Reusable deterministic Bazel query stub that records the exact query expressions passed to it.
+cat >"$work/fake-bazel" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1" == query ]] || { echo "unexpected bazel subcommand: $1" >&2; exit 2; }
+expr="${!#}"
+printf '%s\n' "$expr" >>"${FAKE_BAZEL_LOG:?}"
+case "${FAKE_BAZEL_MODE:?}" in
+  clean)
+    if [[ "$*" == *"--output=label_kind"* ]]; then
+      exit 0
+    fi
+    printf '//bff/app:app\n//bff/app:app_test\n//:dev\n'
+    exit 0
+    ;;
+  planted-unused)
+    if [[ "$*" == *"--output=label_kind"* ]]; then
+      printf 'go_library rule //pkg/orphan:dead_lib\n'
+      printf 'filegroup rule //pkg/orphan:dead_files\n'
+      exit 0
+    fi
+    printf '//bff/app:app\n//bff/app:app_test\n//pkg/orphan:dead_lib\n//pkg/orphan:dead_files\n'
+    exit 0
+    ;;
+  empty)
+    exit 0
+    ;;
+  query-error)
+    echo "ERROR: no such target '//deleted:ghost'" >&2
+    exit 7
+    ;;
+  junk)
+    if [[ "$*" == *"--output=label_kind"* ]]; then
+      echo "not a valid label_kind line"
+      exit 0
+    fi
+    printf '//bff/app:app\n'
+    exit 0
+    ;;
+esac
+exit 2
+STUB
+chmod +x "$work/fake-bazel"
+
+run_case() {
+  local mode="$1" allow="$2"
+  shift 2
+  : >"$work/queries.log"
+  rc=0
+  FAKE_BAZEL_MODE="$mode" FAKE_BAZEL_LOG="$work/queries.log" \
+    "$script" "$work/fake-bazel" "$allow" "$@" >"$work/out" 2>"$work/err" || rc=$?
 }
-expect() { expect_with "$1" "$script" "$2" "$3" "$4" "${5:-}"; }
-: >"$work/empty"; printf 'not a valid bazel label\n' >"$work/bad"
-make_replay "$work/planted" "$roots_file" "$planted_file"; make_replay "$work/clean" "$roots_file" "$clean_file"
-make_replay "$work/empty_roots" "$work/empty" "$work/empty"; make_replay "$work/fail_roots" "$work/empty" "$work/empty" 2 0
-make_replay "$work/fail_unused" "$roots_file" "$work/empty" 0 2; make_replay "$work/bad_label" "$roots_file" "$work/bad"
-expect "real Bazel graph detects unreachable root target" "$work/planted" 1 "unused-targets //:unused_targets_test_dead:" "unused_targets_test_used"; expect "real Bazel graph detects unreachable quality target" "$work/planted" 1 "//tools:yq: unreachable" "unused_targets_test_manual"
-expect "real Bazel clean graph passes" "$work/clean" 0 "measurement: unused-targets 2 roots; 0 unreachable targets"; expect "missing wrapper refuses" "$work/absent" 11 "no Bazel wrapper"
-expect "empty roots graph refuses" "$work/empty_roots" 11 "zero targets"; expect "failing roots query refuses" "$work/fail_roots" 11 "roots query failed"; expect "failing unused query refuses" "$work/fail_unused" 11 "unused-targets query failed"; expect "unrecognized label refuses" "$work/bad_label" 11 "unrecognized Bazel label"
-cp "$script" "$work/bad_defs.sh"; chmod +x "$work/bad_defs.sh"; printf 'broken\n' >"$work/unused_targets.bzl"; expect_with "corrupt query definitions refuse" "$work/bad_defs.sh" "$work/clean" 11 "missing ROOTS_EXPR_TEMPLATE"
-sed 's| query | query --unsupported |' "$script" >"$work/bad_flag.sh"; chmod +x "$work/bad_flag.sh"; cp "$defs" "$work/unused_targets.bzl"; expect_with "unsupported bazel flag fails closed" "$work/bad_flag.sh" "$work/clean" 11 "unsupported bazel invocation"
-exit "$failures"
+
+# 1. Planted unreachable go_library and filegroup targets must fail with exit 1 and name both targets.
+run_case planted-unused "$repo_allow"
+[[ $rc -eq 1 ]] || { fail "planted unused targets: exit $rc, want 1"; cat "$work/out" "$work/err" >&2; }
+grep -qF 'unused-targets //pkg/orphan:dead_lib: unreachable go_library target' "$work/out" || { fail "planted go_library not reported"; cat "$work/out" >&2; }
+grep -qF 'unused-targets //pkg/orphan:dead_files: unreachable filegroup target' "$work/out" || { fail "planted filegroup not reported"; cat "$work/out" >&2; }
+grep -qE '^measurement: unused-targets 4 rule targets checked; [0-9]+ allowlisted; 2 unreachable$' "$work/out" || { fail "wrong measurement on planted violation"; cat "$work/out" >&2; }
+
+# Verify the exact standard bazel query structure includes manual exclusion, test roots, and allowlisted roots.
+grep -qF 'kind(".* rule", //...)' "$work/queries.log" || fail "query missing main scope rule selector"
+grep -qF '@bff_template_quality//...' "$work/queries.log" || fail "query missing quality module scope"
+grep -qF 'attr(tags, "\bmanual\b", //...)' "$work/queries.log" || fail "query missing manual tag exclusion"
+grep -qF 'deps(kind("(.*_test|test_suite) rule", //...)' "$work/queries.log" || fail "query missing deps(test_roots)"
+grep -qF '+ //:dev' "$work/queries.log" || fail "query missing allowlisted entry point //:dev"
+
+# 2. Corrected control passes with 0 unreachable targets and its measurement line.
+run_case clean "$repo_allow"
+[[ $rc -eq 0 ]] || { fail "clean control: exit $rc, want 0"; cat "$work/out" "$work/err" >&2; }
+grep -qE '^measurement: unused-targets 3 rule targets checked; [0-9]+ allowlisted; 0 unreachable$' "$work/out" || { fail "clean measurement missing"; cat "$work/out" >&2; }
+
+# 3. Malformed, unjustified, wildcard, and duplicate allowlist entries refuse with exit 11.
+printf '//foo:bar\n' >"$work/no_reason.allow"
+run_case clean "$work/no_reason.allow"
+[[ $rc -eq 11 ]] || fail "missing justification: exit $rc, want 11"
+
+printf '//foo:bar\t   \n' >"$work/blank_reason.allow"
+run_case clean "$work/blank_reason.allow"
+[[ $rc -eq 11 ]] || fail "blank justification: exit $rc, want 11"
+
+printf '//foo/...\twildcard package\n' >"$work/wildcard_pkg.allow"
+run_case clean "$work/wildcard_pkg.allow"
+[[ $rc -eq 11 ]] || fail "wildcard package: exit $rc, want 11"
+
+printf '//foo:*\twildcard target\n' >"$work/wildcard_tgt.allow"
+run_case clean "$work/wildcard_tgt.allow"
+[[ $rc -eq 11 ]] || fail "wildcard target: exit $rc, want 11"
+
+printf '//foo:bar\treason one\n//foo:bar\treason two\n' >"$work/dup.allow"
+run_case clean "$work/dup.allow"
+[[ $rc -eq 11 ]] || fail "duplicate label: exit $rc, want 11"
+
+# 4. Empty universe, Bazel query failure, junk output, and missing files refuse with exit 11.
+run_case empty "$repo_allow"
+[[ $rc -eq 11 ]] || fail "empty universe: exit $rc, want 11"
+
+run_case query-error "$repo_allow"
+[[ $rc -eq 11 ]] || fail "query error: exit $rc, want 11"
+
+run_case junk "$repo_allow"
+[[ $rc -eq 11 ]] || fail "junk output: exit $rc, want 11"
+
+rc=0; "$script" "$work/missing-bazel" "$repo_allow" >"$work/out" 2>"$work/err" || rc=$?
+[[ $rc -eq 11 ]] || fail "missing bazel wrapper: exit $rc, want 11"
+
+rc=0; "$script" "$work/fake-bazel" "$work/missing.allow" >"$work/out" 2>"$work/err" || rc=$?
+[[ $rc -eq 11 ]] || fail "missing allowlist: exit $rc, want 11"
+
+if [[ $failures -ne 0 ]]; then
+  exit 1
+fi
+echo "unused-targets witness passed"

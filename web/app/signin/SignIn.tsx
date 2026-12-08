@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 
 import {
   begin,
@@ -11,6 +11,7 @@ import {
   type Reason,
   type Session,
   type SignInConfig,
+  type SignInTransport,
 } from "./oidc.js";
 
 /** What the sign-in is doing, or last did. Each state renders differently, and none is implied. */
@@ -29,10 +30,10 @@ const messages: Record<Reason, string> = {
   claims: "The credential issued is not for this site.",
 };
 
-/** The real browser. */
-function browserPorts(): Ports {
+/** The real browser ports wired to the generated Connect SignInService client. */
+function browserPorts(client: SignInTransport): Ports {
   return {
-    fetch: (input, init) => fetch(input, init),
+    client,
     storage: sessionStorage,
     crypto,
     now: Date.now,
@@ -70,8 +71,8 @@ export type SignIn = {
   signOut: () => void;
 };
 
-export function useSignIn(config: SignInConfig | undefined): SignIn {
-  const [ports] = useState(browserPorts);
+export function useSignIn(config: SignInConfig | undefined, client: SignInTransport): SignIn {
+  const ports = useMemo(() => browserPorts(client), [client]);
   const [state, setState] = useState<SignInState>(() => initial(config, ports));
   // A return is answered once: the effect runs once even where React mounts twice to check effects.
   const answered = useRef(false);
