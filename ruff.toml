@@ -1,7 +1,11 @@
 # The Python lint and format policy (spec 011 FR-017), read by the pinned ruff through the python-lint check.
-# Width 120, the width the probe measured the scripts at; the rule families the probe used.
+# Width 120, the width the probe measured the scripts at; standard rule families plus cyclomatic complexity (C901),
+# pylint-refactor (PLR), and pytest-style (PT). Pre-existing PLR/PT findings are bounded by quality/python_ruff_ratchet.json.
 line-length = 120
 target-version = "py312"
 
 [lint]
-select = ["E", "F", "W", "I", "B", "UP"]
+select = ["E", "F", "W", "I", "B", "UP", "C901", "PLR", "PT"]
+
+[lint.mccabe]
+max-complexity = 10

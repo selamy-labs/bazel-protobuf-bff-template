@@ -263,18 +263,19 @@ checks {
 }
 
 # Python lint and format (spec 011 FR-017): the pinned ruff over the first-party Python with the repository's own
-# configuration, at pre-commit and full. A finding is fixed in the file.
+# configuration (E, F, W, I, B, UP, C901 max-complexity 10, PLR, PT) and explicit fail-closed ratchet for pre-existing
+# PLR/PT findings, at pre-commit, pre-push, and full. Any new finding fails closed.
 checks {
   id: "python-lint"
   shard: "policy"
   tool: "RUFF"
-  selector { include: "\\.py$" context: "^ruff\\.toml$" }
-  stages: [STAGE_PRE_COMMIT, STAGE_FULL]
+  selector { include: "\\.py$" context: "^ruff\\.toml$" context: "^quality/python_ruff_ratchet\\.json$" }
+  stages: [STAGE_PRE_COMMIT, STAGE_PRE_PUSH, STAGE_FULL]
   classification: CLASSIFICATION_GUARANTEE
   kind: KIND_NATIVE
   timeout_seconds: 300
   summary: true
-  command: ["tools/checks/python_lint.sh", "{RUFF}", "{root}", "ruff.toml", "{list}"]
+  command: ["tools/checks/python_lint.sh", "{RUFF}", "{YQ}", "{root}", "ruff.toml", "quality/python_ruff_ratchet.json", "{list}"]
   witness: "//:python_lint_test"
 }
 

@@ -225,8 +225,8 @@ sh_test(
     ],
 )
 
-# The Python lint witness (spec 011 FR-017): the pinned ruff over a planted tree, an unused import and an
-# unformatted file named, the corrected control, a nearer configuration ignored, the setup failures.
+# The Python lint witness (spec 011 FR-017): the pinned ruff over a planted tree, naming F401, C901, PLR, PT,
+# and format findings, ratchet ceilings, the corrected control, a nearer configuration ignored, and setup refusals.
 sh_test(
     name = "python_lint_test",
     size = "small",
@@ -234,12 +234,16 @@ sh_test(
     args = [
         "$(rootpath tools/checks/python_lint.sh)",
         "$(rootpath @bff_template_quality//tools:ruff)",
+        "$(rootpath @bff_template_quality//tools:yq)",
         "$(rootpath ruff.toml)",
+        "$(rootpath @bff_template_quality//:python_ruff_ratchet.json)",
     ],
     data = [
         "ruff.toml",
         "tools/checks/python_lint.sh",
+        "@bff_template_quality//:python_ruff_ratchet.json",
         "@bff_template_quality//tools:ruff",
+        "@bff_template_quality//tools:yq",
     ],
 )
 
