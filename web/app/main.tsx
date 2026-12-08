@@ -6,7 +6,7 @@ import { ErrorBoundary, RenderFault } from "./ErrorBoundary.js";
 import { SignInPanel, useSignIn } from "./signin/SignIn.js";
 import type { SignInConfig } from "./signin/oidc.js";
 import { testCredential, TestIdentity } from "./test-identity.js";
-import { createNotesClient } from "../client/transport.js";
+import { createNotesClient, createSignInClient } from "../client/transport.js";
 
 /** True only in the testonly build. The bundler removes the test identity code from production. */
 declare const __TEST_IDENTITY__: boolean;
@@ -18,9 +18,13 @@ const deadlineMs = 2000;
 type PageConfig = { bffUrl: string; signIn?: SignInConfig };
 
 function Production({ config }: { config: PageConfig }): ReactElement {
-  // The sign-in is the configured issuer's (spec 012 FR-016); with none configured, every call goes without a
-  // credential and the server refuses it.
-  const signIn = useSignIn(config.signIn);
+  // The sign-in is mediated by the BFF over Connect (spec 012 FR-016, Row 95); with none configured, every call
+  // goes without a credential and the server refuses it.
+  const signInClient = useMemo(
+    () => createSignInClient(config.bffUrl, { deadlineMs }),
+    [config.bffUrl],
+  );
+  const signIn = useSignIn(config.signIn, signInClient);
   const client = useMemo(
     () => createNotesClient(config.bffUrl, signIn.credential, { deadlineMs }),
     [config.bffUrl, signIn.credential],

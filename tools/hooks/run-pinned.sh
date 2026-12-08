@@ -420,9 +420,17 @@ case "$mode" in
     [[ $# -gt 0 ]] || exit 0
     resolve_bazel_info
     ruff_bin="$(ensure_tool multitool ruff @bff_template_quality//tools:ruff)"
-    export RUFF_NO_CACHE=1
-    "$ruff_bin" check --config ruff.toml --no-cache --quiet "$@"
-    "$ruff_bin" format --config ruff.toml --no-cache --check --quiet "$@"
+    if [[ -x "$root/tools/checks/python_lint.sh" && -f "$root/quality/python_ruff_ratchet.json" ]]; then
+      yq_bin="$(ensure_tool multitool yq @bff_template_quality//tools:yq)"
+      list="$(mktemp)"
+      trap 'rm -f "${list:?}"' EXIT
+      printf '%s\0' "$@" >"$list"
+      "$root/tools/checks/python_lint.sh" "$ruff_bin" "$yq_bin" "$root" ruff.toml quality/python_ruff_ratchet.json "$list"
+    else
+      export RUFF_NO_CACHE=1
+      "$ruff_bin" check --config ruff.toml --no-cache --quiet "$@"
+      "$ruff_bin" format --config ruff.toml --no-cache --check --quiet "$@"
+    fi
     ;;
   format-proto)
     [[ $# -gt 0 ]] || exit 0

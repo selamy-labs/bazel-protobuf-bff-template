@@ -25,7 +25,6 @@ const config: SignInConfig = {
 };
 const redirect = "https://site.example.invalid/bazel-protobuf-bff-template/";
 const authorizationEndpoint = "https://issuer.example.invalid/authorize";
-const tokenEndpoint = "https://issuer.example.invalid/token";
 
 const encode = (value: unknown): string => Buffer.from(JSON.stringify(value)).toString("base64url");
 
@@ -50,45 +49,29 @@ type Pending = {
   verifier: string;
   state: string;
   nonce: string;
-  tokenEndpoint: string;
+  redirectUri: string;
 };
 
-/** A fake of the issuer's three surfaces: discovery, the token endpoint, and what storage holds. */
+type ExchangeRequest = Parameters<Ports["client"]["exchangeSignInCode"]>[0];
+
+/** A fake of the BFF Connect SignInService surface and browser storage. */
 function fake() {
   const store = new Map<string, string>();
-  const tokenRequests: { body: URLSearchParams; contentType: string | null }[] = [];
+  const tokenRequests: ExchangeRequest[] = [];
   const issuer = {
-    discovery: {
-      issuer: config.issuer,
-      authorization_endpoint: authorizationEndpoint,
-      token_endpoint: tokenEndpoint,
-    } as Record<string, unknown>,
-    discoveryResponse: null as Response | null,
+    discovery: { issuer: config.issuer, authorizationEndpoint },
     reachable: true,
-    issue: (() => null) as (body: URLSearchParams) => Response | null,
+    issue: (() => null) as (req: ExchangeRequest) => { idToken: string } | null,
     store,
     tokenRequests,
     ports: {
-      fetch: (input: URL | RequestInfo, init?: RequestInit): Promise<Response> => {
-        const url = String(input);
-        if (!issuer.reachable) {
-          return Promise.reject(new TypeError("fetch failed"));
-        }
-        if (url === config.issuer + "/.well-known/openid-configuration") {
-          return Promise.resolve(issuer.discoveryResponse ?? Response.json(issuer.discovery));
-        }
-        if (url === tokenEndpoint) {
-          const body = new URLSearchParams(String(init?.body));
-          tokenRequests.push({
-            body,
-            contentType: new Headers(init?.headers).get("Content-Type"),
-          });
-          const response = issuer.issue(body);
-          return response === null
-            ? Promise.reject(new TypeError("fetch failed"))
-            : Promise.resolve(response);
-        }
-        return Promise.resolve(new Response("", { status: 404 }));
+      client: {
+        getSignInDiscovery: (): Promise<{ issuer: string; authorizationEndpoint: string }> =>
+          issuer.reachable ? Promise.resolve({ ...issuer.discovery }) : Promise.reject(new Error()),
+        exchangeSignInCode: async (req: ExchangeRequest): Promise<{ idToken: string }> => {
+          tokenRequests.push(req);
+          return issuer.issue(req) ?? Promise.reject(new Error());
+        },
       },
       storage: {
         getItem: (key: string) => store.get(key) ?? null,
@@ -121,7 +104,7 @@ test("begin keeps this tab's proof and sends the browser to the issuer with the 
   assert.match(pending.verifier, /^[A-Za-z0-9_-]{43}$/);
   assert.match(pending.state, /^[A-Za-z0-9_-]{43}$/);
   assert.match(pending.nonce, /^[A-Za-z0-9_-]{43}$/);
-  assert.equal(pending.tokenEndpoint, tokenEndpoint);
+  assert.equal(pending.redirectUri, redirect);
   assert.notEqual(await challenge(pending.verifier, issuer.ports), pending.verifier);
 });
 
@@ -141,26 +124,17 @@ test("a discovery that is not the issuer's is refused, and nothing is started", 
     "the issuer is unreachable": (issuer) => {
       issuer.reachable = false;
     },
-    "the document is refused": (issuer) => {
-      issuer.discoveryResponse = new Response("", { status: 503 });
-    },
-    "the document is not JSON": (issuer) => {
-      issuer.discoveryResponse = new Response("<html>", { status: 200 });
-    },
-    "the document is not an object": (issuer) => {
-      issuer.discoveryResponse = Response.json("yes");
-    },
     "the document names another issuer": (issuer) => {
       issuer.discovery.issuer = "https://other.example.invalid";
     },
     "the authorization endpoint is plain http": (issuer) => {
-      issuer.discovery.authorization_endpoint = "http://issuer.example.invalid/authorize";
+      issuer.discovery.authorizationEndpoint = "http://issuer.example.invalid/authorize";
     },
-    "the token endpoint is not a URL": (issuer) => {
-      issuer.discovery.token_endpoint = "token";
+    "the authorization endpoint is not a URL": (issuer) => {
+      issuer.discovery.authorizationEndpoint = "authorize";
     },
-    "the token endpoint is missing": (issuer) => {
-      delete issuer.discovery.token_endpoint;
+    "the authorization endpoint is not a string": (issuer) => {
+      (issuer.discovery as Record<string, unknown>).authorizationEndpoint = 123;
     },
   };
   for (const [name, plant] of Object.entries(cases)) {
@@ -173,11 +147,9 @@ test("a discovery that is not the issuer's is refused, and nothing is started", 
 
 test("an issuer on a loopback address may use http", async () => {
   const issuer = fake();
-  issuer.discovery.authorization_endpoint = "http://127.0.0.1:9/authorize";
-  issuer.discovery.token_endpoint = "http://[::1]:9/token";
+  issuer.discovery.authorizationEndpoint = "http://127.0.0.1:9/authorize";
   const url = new URL(await begin(config, redirect, issuer.ports));
   assert.equal(url.origin, "http://127.0.0.1:9");
-  assert.equal(issuer.pending().tokenEndpoint, "http://[::1]:9/token");
 });
 
 test("returned reads the issuer's answer from the query", () => {
@@ -198,7 +170,7 @@ async function started(): Promise<{
   const issuer = fake();
   await begin(config, redirect, issuer.ports);
   const pending = issuer.pending();
-  issuer.issue = () => Response.json({ id_token: idToken(claims(pending)) });
+  issuer.issue = () => ({ idToken: idToken(claims(pending)) });
   return { issuer, back: { code: "c1", state: pending.state }, pending };
 }
 
@@ -215,13 +187,11 @@ test("complete exchanges the code with the proof and keeps the session for this 
   };
   assert.deepEqual(session, expected);
   assert.equal(issuer.tokenRequests.length, 1);
-  assert.equal(issuer.tokenRequests[0]?.contentType, "application/x-www-form-urlencoded");
-  assert.deepEqual(Object.fromEntries(issuer.tokenRequests[0]?.body ?? []), {
-    grant_type: "authorization_code",
+  assert.deepEqual(issuer.tokenRequests[0], {
     code: "c1",
-    redirect_uri: redirect,
-    client_id: config.clientId,
-    code_verifier: pending.verifier,
+    redirectUri: redirect,
+    clientId: config.clientId,
+    codeVerifier: pending.verifier,
   });
   assert.deepEqual(JSON.parse(issuer.store.get(sessionKey) ?? "null"), expected);
   assert.equal(issuer.store.has(pendingKey), false);
@@ -230,15 +200,8 @@ test("complete exchanges the code with the proof and keeps the session for this 
 
 test("an audience list that names the client is accepted", async () => {
   const { issuer, back, pending } = await started();
-  issuer.issue = () =>
-    Response.json({
-      id_token: idToken(
-        claims(pending, {
-          aud: ["other", config.clientId],
-          azp: config.clientId,
-        }),
-      ),
-    });
+  const extra = { aud: ["other", config.clientId], azp: config.clientId };
+  issuer.issue = () => ({ idToken: idToken(claims(pending, extra)) });
   assert.equal((await complete(config, back, issuer.ports)).subject, "ana");
 });
 
@@ -252,21 +215,9 @@ test("every failed completion is a named refusal that keeps no session and carri
       (issuer) => void issuer.store.set(pendingKey, "{not json"),
       "state",
     ],
-    "the token endpoint refuses": [
-      (issuer) => void (issuer.issue = () => new Response("", { status: 400 })),
-      "token",
-    ],
     "the token endpoint is unreachable": [(issuer) => void (issuer.issue = () => null), "token"],
     "no identity token is issued": [
-      (issuer) => void (issuer.issue = () => Response.json({ access_token: "x" })),
-      "token",
-    ],
-    "the issue is not JSON": [
-      (issuer) => void (issuer.issue = () => new Response("nope", { status: 200 })),
-      "token",
-    ],
-    "the issue is not an object": [
-      (issuer) => void (issuer.issue = () => Response.json(7)),
+      (issuer) => void (issuer.issue = () => ({ idToken: "" })),
       "token",
     ],
     "another issuer's token": [plantClaims({ iss: "https://other.example.invalid" }), "claims"],
@@ -274,26 +225,19 @@ test("every failed completion is a named refusal that keeps no session and carri
     "another sign-in's token": [plantClaims({ nonce: "other" }), "claims"],
     "no subject": [plantClaims({ sub: "" }), "claims"],
     "no expiry": [plantClaims({ exp: "soon" }), "claims"],
-    "not a token": [
-      (issuer) => void (issuer.issue = () => Response.json({ id_token: "abc" })),
-      "claims",
-    ],
+    "not a token": [(issuer) => void (issuer.issue = () => ({ idToken: "abc" })), "claims"],
     "claims that are not JSON": [
-      (issuer) =>
-        void (issuer.issue = () =>
-          Response.json({
-            id_token: `h.${Buffer.from("nope").toString("base64url")}.s`,
-          })),
+      (issuer) => void (issuer.issue = () => ({ idToken: "h.bm9wZQ.s" })),
       "claims",
     ],
     "claims that are not an object": [
-      (issuer) => void (issuer.issue = () => Response.json({ id_token: `h.${encode(42)}.s` })),
+      (issuer) => void (issuer.issue = () => ({ idToken: `h.${encode(42)}.s` })),
       "claims",
     ],
   };
   function plantClaims(changes: Record<string, unknown>): Plant {
     return (issuer, pending) => {
-      issuer.issue = () => Response.json({ id_token: idToken(claims(pending, changes)) });
+      issuer.issue = () => ({ idToken: idToken(claims(pending, changes)) });
       return undefined;
     };
   }
@@ -369,22 +313,22 @@ test("a failed completion removes an earlier credential", async () => {
 
 test("expired identity tokens never establish a session", async () => {
   const { issuer, back, pending } = await started();
-  issuer.issue = () => Response.json({ id_token: idToken(claims(pending, { exp: 1 })) });
+  issuer.issue = () => ({ idToken: idToken(claims(pending, { exp: 1 })) });
   await assert.rejects(complete(config, back, issuer.ports), new SignInError("claims"));
   assert.equal(current(issuer.ports, config), null);
 });
 
 test("sign-out invalidates a token exchange already in flight", async () => {
   const { issuer, back } = await started();
-  const fetch = issuer.ports.fetch;
+  const exchange = issuer.ports.client.exchangeSignInCode;
   let release: () => void = () => {
     throw new Error("not started");
   };
-  issuer.ports.fetch = async (url, init) => {
+  issuer.ports.client.exchangeSignInCode = async (req) => {
     await new Promise<void>((resolve) => {
       release = resolve;
     });
-    return fetch(url, init);
+    return exchange(req);
   };
   const completion = complete(config, back, issuer.ports);
   signOut(issuer.ports);
@@ -396,7 +340,7 @@ test("sign-out invalidates a token exchange already in flight", async () => {
 test("discovery refuses non-loopback HTTP before touching the network", async () => {
   const issuer = fake();
   let touched = false;
-  issuer.ports.fetch = () => {
+  issuer.ports.client.getSignInDiscovery = () => {
     touched = true;
     return Promise.reject(new Error("unexpected network"));
   };
@@ -409,10 +353,23 @@ test("discovery refuses non-loopback HTTP before touching the network", async ()
 
 test("malformed pending storage cannot supply a token request", async () => {
   const issuer = fake();
-  issuer.store.set(pendingKey, JSON.stringify({ state: "s", tokenEndpoint }));
+  issuer.store.set(pendingKey, JSON.stringify({ state: "s" }));
   await assert.rejects(
     complete(config, { code: "code", state: "s" }, issuer.ports),
     (error: unknown) => error instanceof SignInError && error.reason === "state",
   );
   assert.equal(issuer.tokenRequests.length, 0);
+});
+
+test("sign-in makes zero direct global fetch calls outside the Connect client", async () => {
+  const original = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = () => Promise.reject(new Error(`direct fetch forbidden (${(calls += 1)})`));
+  try {
+    const { issuer, back } = await started();
+    assert.equal((await complete(config, back, issuer.ports)).subject, "ana");
+    assert.equal(calls, 0);
+  } finally {
+    globalThis.fetch = original;
+  }
 });

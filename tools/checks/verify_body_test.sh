@@ -111,7 +111,7 @@ exit 0
 STUB
   chmod +x "$1"
 }
-summary_stub "$tree/tools/checks/unused_targets.sh" unused-targets "unused-targets 1 roots; 0 unreachable targets"
+summary_stub "$tree/tools/checks/unused_targets.sh" unused-targets "unused-targets 1 rule targets checked; 0 allowlisted; 0 unreachable"
 summary_stub "$tree/tools/checks/deadcode_go.sh" deadcode-go "deadcode-go 1 files (1 packages across 1 modules); 0 findings"
 summary_stub "$tree/tools/checks/deadcode_ts.sh" deadcode-ts "deadcode-ts 1 files; 0 findings"
 summary_stub "$tree/tools/checks/deadcode_py.sh" deadcode-py "deadcode-py 1 files; 0 findings"

@@ -38,6 +38,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	storeKind := fs.String("store", "", "memory, local with --data-dir, or grpc with --grpc-endpoint; required")
 	dataDir := fs.String("data-dir", "", "the local store's directory")
 	grpcEndpoint := fs.String("grpc-endpoint", "", "loopback fake gRPC owner URL for --store=grpc")
+	grpcToken := fs.String("grpc-token", os.Getenv("BFF_GRPC_TOKEN"), "BFF caller token for --store=grpc")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -53,7 +54,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 	}
-	store, err := openStore(*storeKind, *dataDir, *grpcEndpoint)
+	store, err := openStore(*storeKind, *dataDir, *grpcEndpoint, *grpcToken)
 	if err != nil {
 		fmt.Fprintf(stderr, "bff-dev: %v\n", err)
 		return 2
@@ -79,7 +80,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 }
 
 // openStore is the one place the local demo's persistence is chosen (spec 012 FR-022).
-func openStore(kind, dir, grpcEndpoint string) (ports.Store, error) {
+func openStore(kind, dir, grpcEndpoint, grpcToken string) (ports.Store, error) {
 	switch kind {
 	case "memory":
 		return memory.New(10000), nil // the local demo's bound, declared once here
@@ -92,7 +93,10 @@ func openStore(kind, dir, grpcEndpoint string) (ports.Store, error) {
 		if grpcEndpoint == "" {
 			return nil, fmt.Errorf("--store=grpc needs --grpc-endpoint")
 		}
-		return grpcstore.Open(grpcEndpoint)
+		if grpcToken == "" {
+			return nil, fmt.Errorf("--store=grpc needs --grpc-token")
+		}
+		return grpcstore.Open(grpcEndpoint, grpcToken)
 	default:
 		return nil, fmt.Errorf("--store=%q is not memory, local, or grpc", kind)
 	}

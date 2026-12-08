@@ -22,13 +22,18 @@ py_test(
     size = "medium",
     srcs = ["cli_test.py"],
     data = [
+        "main.py",
         ":notes_cli",
         "//bff/cmd/bff-dev",
     ],
     env = {
         "BFF_DEV_BIN": "$(rootpath //bff/cmd/bff-dev)",
         "NOTES_CLI_BIN": "$(rootpath :notes_cli)",
+        "NOTES_CLI_SRC": "$(rootpath main.py)",
     },
     main = "cli_test.py",
-    deps = ["//clients/python/testing:bff_dev"],
+    deps = [
+        "//clients/python/testing:bff_dev",
+        "//clients/python/testing:bff_only",
+    ],
 )

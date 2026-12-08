@@ -56,9 +56,28 @@ type configuration struct {
 // image is what a layout holds once every descriptor has been checked.
 type image struct {
 	config configuration
+	layers []descriptor
 	layer  descriptor
 	files  []*tar.Header
 	server []byte
+}
+
+// imageBudget declares hard CI size ceilings for the production OCI image (Row 110).
+type imageBudget struct {
+	SchemaVersion        int   `json:"schema_version"`
+	MaxLayers            int   `json:"max_layers"`
+	MaxLayerBlobBytes    int64 `json:"max_layer_blob_bytes"`
+	MaxUncompressedBytes int64 `json:"max_uncompressed_bytes"`
+	MaxBinaryBytes       int64 `json:"max_binary_bytes"`
+	MaxWebBundleBytes    int64 `json:"max_web_bundle_bytes"`
+}
+
+type imageMetrics struct {
+	layers            int
+	layerBlobBytes    int64
+	uncompressedBytes int64
+	binaryBytes       int64
+	webBundleBytes    int64
 }
 
 // blob reads a descriptor's content and checks it against the descriptor.
@@ -121,6 +140,7 @@ func load(root string) (*image, error) {
 	if len(manifest.Layers) != 1 {
 		return nil, fmt.Errorf("%d layers, want 1", len(manifest.Layers))
 	}
+	loaded.layers = manifest.Layers
 	loaded.layer = manifest.Layers[0]
 	content, err := blob(root, loaded.layer, layerType)
 	if err != nil {
@@ -409,4 +429,222 @@ func sha256Dir(t *testing.T, dir string) string {
 		t.Fatal(err)
 	}
 	return hex.EncodeToString(sum.Sum(nil))
+}
+
+func loadBudget(t *testing.T) imageBudget {
+	t.Helper()
+	path := filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("IMAGE_BUDGET"))
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read image budget %s: %v", path, err)
+	}
+	var b imageBudget
+	if err := json.Unmarshal(raw, &b); err != nil {
+		t.Fatalf("parse image budget %s: %v", path, err)
+	}
+	if b.SchemaVersion != 1 || b.MaxLayers <= 0 || b.MaxLayerBlobBytes <= 0 ||
+		b.MaxUncompressedBytes <= 0 || b.MaxBinaryBytes <= 0 || b.MaxWebBundleBytes <= 0 {
+		t.Fatalf("invalid image budget %+v", b)
+	}
+	return b
+}
+
+func measureImage(loaded *image) imageMetrics {
+	m := imageMetrics{
+		layers:      len(loaded.layers),
+		binaryBytes: int64(len(loaded.server)),
+	}
+	for _, l := range loaded.layers {
+		m.layerBlobBytes += l.Size
+	}
+	for _, h := range loaded.files {
+		if h.Typeflag != tar.TypeReg {
+			continue
+		}
+		m.uncompressedBytes += h.Size
+		name := strings.TrimPrefix(h.Name, "./")
+		if strings.HasPrefix(name, "web/") {
+			m.webBundleBytes += h.Size
+		}
+	}
+	return m
+}
+
+func checkBudget(loaded *image, b imageBudget) []string {
+	m := measureImage(loaded)
+	var violations []string
+	if m.layers > b.MaxLayers {
+		violations = append(violations, fmt.Sprintf("layers=%d exceeds max_layers=%d", m.layers, b.MaxLayers))
+	}
+	if m.layerBlobBytes > b.MaxLayerBlobBytes {
+		violations = append(violations, fmt.Sprintf("layer_blob_bytes=%d exceeds max_layer_blob_bytes=%d", m.layerBlobBytes, b.MaxLayerBlobBytes))
+	}
+	if m.uncompressedBytes > b.MaxUncompressedBytes {
+		violations = append(violations, fmt.Sprintf("uncompressed_bytes=%d exceeds max_uncompressed_bytes=%d", m.uncompressedBytes, b.MaxUncompressedBytes))
+	}
+	if m.binaryBytes > b.MaxBinaryBytes {
+		violations = append(violations, fmt.Sprintf("binary_bytes=%d exceeds max_binary_bytes=%d", m.binaryBytes, b.MaxBinaryBytes))
+	}
+	if m.webBundleBytes > b.MaxWebBundleBytes {
+		violations = append(violations, fmt.Sprintf("web_bundle_bytes=%d exceeds max_web_bundle_bytes=%d", m.webBundleBytes, b.MaxWebBundleBytes))
+	}
+	return violations
+}
+
+func writeBloatedLayout(t *testing.T, extraPayloadBytes int) string {
+	t.Helper()
+	root := t.TempDir()
+	blobsDir := filepath.Join(root, "blobs", "sha256")
+	if err := os.MkdirAll(blobsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "oci-layout"), []byte(`{"imageLayoutVersion":"1.0.0"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded := built(t)
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	entries := []struct {
+		name string
+		data []byte
+		mode int64
+	}{
+		{"bff", loaded.server, 0o555},
+		{"web/index.html", []byte("<!doctype html>"), 0o644},
+		{"web/bloat.bin", bytes.Repeat([]byte{'B'}, extraPayloadBytes), 0o644},
+	}
+	for _, e := range entries {
+		hdr := &tar.Header{
+			Name:     e.name,
+			Mode:     e.mode,
+			Size:     int64(len(e.data)),
+			Typeflag: tar.TypeReg,
+			Uid:      65532,
+			Gid:      65532,
+			ModTime:  time.Unix(0, 0),
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(e.data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	writeBlob := func(mediaType string, data []byte) descriptor {
+		sum := sha256.Sum256(data)
+		hexSum := hex.EncodeToString(sum[:])
+		if err := os.WriteFile(filepath.Join(blobsDir, hexSum), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return descriptor{MediaType: mediaType, Digest: "sha256:" + hexSum, Size: int64(len(data))}
+	}
+	layerDesc := writeBlob(layerType, buf.Bytes())
+	cfg := loaded.config
+	cfg.RootFS.DiffIDs = []string{layerDesc.Digest}
+	cfgBytes, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgDesc := writeBlob(configType, cfgBytes)
+	manifestBytes, err := json.Marshal(struct {
+		SchemaVersion int          `json:"schemaVersion"`
+		MediaType     string       `json:"mediaType"`
+		Config        descriptor   `json:"config"`
+		Layers        []descriptor `json:"layers"`
+	}{
+		SchemaVersion: 2,
+		MediaType:     manifestType,
+		Config:        cfgDesc,
+		Layers:        []descriptor{layerDesc},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestDesc := writeBlob(manifestType, manifestBytes)
+	indexBytes, err := json.Marshal(struct {
+		SchemaVersion int          `json:"schemaVersion"`
+		Manifests     []descriptor `json:"manifests"`
+	}{
+		SchemaVersion: 2,
+		Manifests:     []descriptor{manifestDesc},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "index.json"), indexBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+func TestImageStaysWithinDeclaredSizeBudget(t *testing.T) {
+	loaded := built(t)
+	budget := loadBudget(t)
+	if violations := checkBudget(loaded, budget); len(violations) != 0 {
+		t.Fatalf("OCI image exceeded declared budget (%s): %s", os.Getenv("IMAGE_BUDGET"), strings.Join(violations, "; "))
+	}
+}
+
+func TestImageSizeBudgetRefusesPlantedViolations(t *testing.T) {
+	loaded := built(t)
+	budget := loadBudget(t)
+	m := measureImage(loaded)
+
+	// 1. Positive control: baseline passes.
+	if violations := checkBudget(loaded, budget); len(violations) != 0 {
+		t.Fatalf("baseline image unexpectedly failed budget: %v", violations)
+	}
+
+	// 2. Planted budget-threshold negative controls for each enforced dimension.
+	cases := []struct {
+		name   string
+		mutate func(imageBudget) imageBudget
+		want   string
+	}{
+		{
+			name:   "layer_blob_bytes over budget",
+			mutate: func(b imageBudget) imageBudget { b.MaxLayerBlobBytes = m.layerBlobBytes - 1; return b },
+			want:   "layer_blob_bytes=",
+		},
+		{
+			name:   "uncompressed_bytes over budget",
+			mutate: func(b imageBudget) imageBudget { b.MaxUncompressedBytes = m.uncompressedBytes - 1; return b },
+			want:   "uncompressed_bytes=",
+		},
+		{
+			name:   "binary_bytes over budget",
+			mutate: func(b imageBudget) imageBudget { b.MaxBinaryBytes = m.binaryBytes - 1; return b },
+			want:   "binary_bytes=",
+		},
+		{
+			name:   "web_bundle_bytes over budget",
+			mutate: func(b imageBudget) imageBudget { b.MaxWebBundleBytes = m.webBundleBytes - 1; return b },
+			want:   "web_bundle_bytes=",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			violations := checkBudget(loaded, tc.mutate(budget))
+			if len(violations) == 0 || !strings.Contains(strings.Join(violations, "; "), tc.want) {
+				t.Fatalf("expected violation containing %q, got %v", tc.want, violations)
+			}
+		})
+	}
+
+	// 3. End-to-end planted bloated OCI layout on disk (+3 MiB web payload) must load cleanly and fail budget.
+	bloatedRoot := writeBloatedLayout(t, 3<<20)
+	bloated, err := load(bloatedRoot)
+	if err != nil {
+		t.Fatalf("valid bloated layout failed load: %v", err)
+	}
+	violations := checkBudget(bloated, budget)
+	joined := strings.Join(violations, "; ")
+	for _, want := range []string{"layer_blob_bytes=", "uncompressed_bytes=", "web_bundle_bytes="} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("bloated layout violations %q missing %q", joined, want)
+		}
+	}
 }

@@ -1,7 +1,7 @@
 // Stateful fake Notes gRPC owner E2E harness, CLI runner, and Story #63 save/reopen workflow (#63).
 // Strictly testonly tooling; never imported or executed by production builds.
 import { spawn, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
@@ -117,11 +117,12 @@ export async function startReadyProcess({ binary, args, env, name }) {
   };
 }
 
-export async function startFakeGrpcOwner({ binary, addr, stateDir, ledgerPath }) {
+export async function startFakeGrpcOwner({ binary, addr, stateDir, ledgerPath, bffToken }) {
   const args = [`--addr=${addr}`, `--state-dir=${stateDir}`];
   if (ledgerPath) {
     args.push(`--ledger-path=${ledgerPath}`);
   }
+  if (bffToken) args.push(`--bff-token=${bffToken}`);
   const proc = await startReadyProcess({ binary, args, name: "fake-notes-grpc" });
   return {
     addr: proc.ready.addr,
@@ -138,7 +139,7 @@ export async function startFakeGrpcOwner({ binary, addr, stateDir, ledgerPath })
   };
 }
 
-export async function startGrpcBffDev({ binary, allowedOrigin, grpcEndpoint, env }) {
+export async function startGrpcBffDev({ binary, allowedOrigin, grpcEndpoint, grpcToken, env }) {
   const proc = await startReadyProcess({
     binary,
     args: [
@@ -146,6 +147,7 @@ export async function startGrpcBffDev({ binary, allowedOrigin, grpcEndpoint, env
       `--allowed-origin=${allowedOrigin}`,
       "--store=grpc",
       `--grpc-endpoint=${grpcEndpoint}`,
+      ...(grpcToken ? [`--grpc-token=${grpcToken}`] : []),
     ],
     env,
     name: "bff-dev",
@@ -258,6 +260,17 @@ function verifyCliUnavailable(cliBin, bffUrl, subject, noteName) {
   return { textRes, jsonRes };
 }
 
+function verifyCliDirectOwnerRefused(cliBin, ownerEndpoint, noteName) {
+  for (const args of [
+    ["create", `--endpoint=${ownerEndpoint}`, "--subject=ana", "--title=Direct", "--output=json"],
+    ["get", `--endpoint=${ownerEndpoint}`, "--subject=ana", `--name=${noteName}`, "--output=json"],
+  ]) {
+    const res = runNotesCli(cliBin, args);
+    expect(res.status).toBe(1);
+    expect(["permission_denied", "unauthenticated"]).toContain(JSON.parse(res.stderr).error.code);
+  }
+}
+
 async function renderTerminalProofCard(page, summary) {
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Story 63 CLI &amp; gRPC Owner Proof</title>
@@ -343,6 +356,7 @@ export async function runStory63SaveReopenFlow({
   const ledgerPath = path.join(workDir, "grpc-requests.jsonl");
   const title = "Story 63 gRPC round-trip";
   const body = "Saved in Chromium and reopened via CLI across stateful fake Notes gRPC owner.";
+  const bffToken = randomBytes(16).toString("hex");
   let site;
   let owner;
   let bff;
@@ -355,11 +369,13 @@ export async function runStory63SaveReopenFlow({
       addr: resolvedOwnerAddr,
       stateDir,
       ledgerPath,
+      bffToken,
     });
     bff = await startGrpcBffDev({
       binary: bffBin,
       allowedOrigin: site.origin,
       grpcEndpoint: owner.endpoint,
+      grpcToken: bffToken,
     });
     site.setBffUrl(bff.bffUrl);
 
@@ -387,12 +403,14 @@ export async function runStory63SaveReopenFlow({
       addr: resolvedOwnerAddr,
       stateDir,
       ledgerPath,
+      bffToken,
     });
     await bff.stop();
     bff = await startGrpcBffDev({
       binary: bffBin,
       allowedOrigin: site.origin,
       grpcEndpoint: owner.endpoint,
+      grpcToken: bffToken,
     });
     site.setBffUrl(bff.bffUrl);
 
@@ -414,6 +432,12 @@ export async function runStory63SaveReopenFlow({
 
     const ownerSummary = await owner.fetchRequests();
     assertOwnerGrpcSummary(ownerSummary, noteName);
+    verifyCliDirectOwnerRefused(notesCliBin, owner.endpoint, noteName);
+    const afterRefusal = await owner.fetchRequests();
+    expect(afterRefusal.requests.slice(-2).map((entry) => entry.status)).toEqual([
+      "permission_denied",
+      "permission_denied",
+    ]);
     await renderTerminalProofCard(page, {
       subject: "ana",
       noteName,

@@ -174,7 +174,17 @@ variable "expected_changes" {
   type        = map(list(string))
   description = "Exact reviewed address-to-action mutation map permitted in the saved plan."
   validation {
-    condition     = length(var.expected_changes) > 0 && alltrue([for address, actions in var.expected_changes : length(address) > 0 && length(actions) == 1 && contains(["create", "update"], try(actions[0], ""))])
-    error_message = "A nonempty exact address/action map containing only create or update is required."
+    condition     = length(var.expected_changes) > 0 && alltrue([for address, actions in var.expected_changes : length(address) > 0 && length(actions) == 1 && (contains(["create", "update"], try(actions[0], "")) || (address == "google_cloud_run_v2_service_iam_member.public_invoker" && try(actions[0], "") == "delete"))])
+    error_message = "A nonempty exact address/action map containing only create/update (or legacy public_invoker delete) is required."
+  }
+}
+
+variable "owner_services" {
+  type        = set(string)
+  description = "Cloud Run owner services whose invoker IAM lock is verified."
+  default     = []
+  validation {
+    condition     = alltrue([for s in var.owner_services : can(regex("^[a-z][a-z0-9-]{0,61}[a-z0-9]$", s))])
+    error_message = "owner_services must contain valid Cloud Run service names."
   }
 }

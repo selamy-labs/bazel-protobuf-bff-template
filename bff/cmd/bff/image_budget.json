@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "max_layers": 1,
+  "max_layer_blob_bytes": 26214400,
+  "max_uncompressed_bytes": 26214400,
+  "max_binary_bytes": 25165824,
+  "max_web_bundle_bytes": 524288
+}

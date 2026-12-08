@@ -107,7 +107,24 @@ test("a planted RPC deadline breaks the generated client and the same-artifact p
   try {
     checkReady(bad.event, bad.port);
     await page.goto(bad.origin + "/");
-    await signIn(page, { ...stack, origin: bad.origin }, "ana");
+    const discovery = page.waitForResponse((r) => r.url().endsWith("/GetSignInDiscovery"));
+    await page.getByRole("button", { name: "Sign in" }).click();
+    expect((await discovery).status()).toBe(504);
+    await expect(page.getByRole("alert")).toHaveText(
+      "The sign-in service could not be reached. Try again.",
+    );
+    await page.evaluate(
+      (session) => sessionStorage.setItem("signin.session", JSON.stringify(session)),
+      {
+        credential: `Bearer ${stack.issuer.mint({ sub: "ana" })}`,
+        subject: "ana",
+        expiresAt: Date.now() + 60_000,
+        issuer: stack.issuer.origin,
+        clientId: stack.issuer.clientId,
+      },
+    );
+    await page.reload();
+    await expect(page.getByTestId("signed-in")).toHaveText("Signed in as ana");
     const response = page.waitForResponse((r) => r.url().endsWith("/CreateNote"));
     await createNote(page, "broken RPC");
     expect((await response).status()).toBe(504);

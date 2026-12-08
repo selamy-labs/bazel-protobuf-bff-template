@@ -197,7 +197,7 @@ func configure(parsed options, newVerifier func(oidc.Settings) (identity.Verifie
 	if parsed.signInClientID != "" {
 		signIn = &browserSignIn{Issuer: parsed.verifier.Issuer, ClientID: parsed.signInClientID}
 	}
-	return server.Config{
+	cfg := server.Config{
 		Web:           webHandler(parsed.webRoot, signIn),
 		Mode:          server.ModeProduction,
 		Addr:          parsed.addr,
@@ -210,7 +210,11 @@ func configure(parsed options, newVerifier func(oidc.Settings) (identity.Verifie
 			MaxRequestBytes: parsed.maxRequestBytes,
 		},
 		Listener: limits,
-	}, nil
+	}
+	if signIn != nil {
+		cfg.SignIn = newOIDCRelay(signIn.Issuer, signIn.ClientID)
+	}
+	return cfg, nil
 }
 
 // openStore is the one place the production persistence is chosen (spec 012 FR-017): the memory store with its

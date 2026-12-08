@@ -13,38 +13,44 @@ import (
 
 func TestOpenStoreVariants(t *testing.T) {
 	t.Run("memory opens cleanly", func(t *testing.T) {
-		store, err := openStore("memory", "", "")
+		store, err := openStore("memory", "", "", "")
 		if err != nil || store == nil {
 			t.Fatalf("want store, got %v, %v", store, err)
 		}
 	})
 
 	t.Run("local requires data-dir", func(t *testing.T) {
-		if _, err := openStore("local", "", ""); err == nil {
+		if _, err := openStore("local", "", "", ""); err == nil {
 			t.Fatal("expected error for missing --data-dir")
 		}
 	})
 
 	t.Run("local opens valid dir", func(t *testing.T) {
-		if _, err := openStore("local", t.TempDir(), ""); err != nil {
+		if _, err := openStore("local", t.TempDir(), "", ""); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 	})
 
 	t.Run("grpc requires grpc-endpoint", func(t *testing.T) {
-		if _, err := openStore("grpc", "", ""); err == nil {
+		if _, err := openStore("grpc", "", "", "tok"); err == nil {
 			t.Fatal("expected error for missing --grpc-endpoint")
 		}
 	})
 
+	t.Run("grpc requires grpc-token", func(t *testing.T) {
+		if _, err := openStore("grpc", "", "http://127.0.0.1:9090", ""); err == nil {
+			t.Fatal("expected error for missing --grpc-token")
+		}
+	})
+
 	t.Run("grpc opens loopback endpoint", func(t *testing.T) {
-		if _, err := openStore("grpc", "", "http://127.0.0.1:9090"); err != nil {
+		if _, err := openStore("grpc", "", "http://127.0.0.1:9090", "tok"); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 	})
 
 	t.Run("unknown store returns error", func(t *testing.T) {
-		if _, err := openStore("bogus", "", ""); err == nil {
+		if _, err := openStore("bogus", "", "", ""); err == nil {
 			t.Fatal("expected error for unknown store")
 		}
 	})
@@ -85,8 +91,9 @@ func TestRunCLIValidationAndGrpcServer(t *testing.T) {
 
 	t.Run("run with store grpc starts and drains cleanly on cancel", func(t *testing.T) {
 		owner, err := grpcstore.StartOwner(grpcstore.OwnerConfig{
-			Addr:     "127.0.0.1:0",
-			StateDir: t.TempDir(),
+			Addr:        "127.0.0.1:0",
+			StateDir:    t.TempDir(),
+			CallerToken: "test-bff-caller-token",
 		})
 		if err != nil {
 			t.Fatalf("start owner: %v", err)
@@ -105,6 +112,7 @@ func TestRunCLIValidationAndGrpcServer(t *testing.T) {
 				"--allowed-origin=http://127.0.0.1:5173",
 				"--store=grpc",
 				"--grpc-endpoint=" + owner.Endpoint(),
+				"--grpc-token=" + owner.CallerToken(),
 			}, pw, &errBuf)
 		}()
 

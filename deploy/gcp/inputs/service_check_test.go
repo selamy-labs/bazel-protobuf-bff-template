@@ -1890,10 +1890,6 @@ func makeValidTestPlan(inputsFile string) map[string]any {
 							},
 						},
 					},
-					map[string]any{
-						"mode":    "managed",
-						"address": "google_cloud_run_v2_service_iam_member.public_invoker",
-					},
 				},
 				"outputs": map[string]any{
 					"serving": map[string]any{},
@@ -1906,6 +1902,7 @@ func makeValidTestPlan(inputsFile string) map[string]any {
 					map[string]any{
 						"address": "google_cloud_run_v2_service.bff",
 						"values": map[string]any{
+							"invoker_iam_disabled": true,
 							"template": []any{
 								map[string]any{
 									"scaling": []any{
@@ -1915,7 +1912,6 @@ func makeValidTestPlan(inputsFile string) map[string]any {
 							},
 						},
 					},
-					map[string]any{"address": "google_cloud_run_v2_service_iam_member.public_invoker"},
 				},
 			},
 			"outputs": map[string]any{
@@ -2795,5 +2791,70 @@ steps:
 	f2.Close()
 	if err := CheckPipelineConfig(f2.Name()); err == nil {
 		t.Error("expected error for missing apply-behind-the-gate script, got nil")
+	}
+}
+
+func TestCheckOwnerInvokerIAMLock(t *testing.T) {
+	bffSA := "bff-runtime@example.invalid"
+	base := func() []any {
+		return []any{
+			map[string]any{"type": "google_cloud_run_v2_service", "values": map[string]any{"name": "notes-owner", "ingress": "INGRESS_TRAFFIC_INTERNAL_ONLY", "invoker_iam_disabled": false, "iap_enabled": false}},
+			map[string]any{"type": "google_cloud_run_v2_service_iam_member", "values": map[string]any{"name": "notes-owner", "role": "roles/run.invoker", "member": "serviceAccount:" + bffSA}},
+		}
+	}
+	if err := CheckOwnerInvokerIAMLock(base(), bffSA, []string{"notes-owner"}); err != nil {
+		t.Fatalf("expected locked owner plan to pass, got: %v", err)
+	}
+	for _, tc := range [][3]any{
+		{0, "invoker_iam_disabled", true}, {0, "ingress", "INGRESS_TRAFFIC_ALL"},
+		{1, "member", "allUsers"}, {1, "member", "serviceAccount:web@example.invalid"}, {1, "role", "roles/run.admin"},
+	} {
+		res := base()
+		res[tc[0].(int)].(map[string]any)["values"].(map[string]any)[tc[1].(string)] = tc[2]
+		if err := CheckOwnerInvokerIAMLock(res, bffSA, []string{"notes-owner"}); err == nil {
+			t.Errorf("expected refusal for %s=%v", tc[1], tc[2])
+		}
+	}
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "versions.tf"), []byte("provider \"google\" {\n  project = jsondecode(file(var.inputs_file)).contract.project_id\n  region  = jsondecode(file(var.inputs_file)).contract.region\n}\n"), 0o600)
+	_ = os.WriteFile(filepath.Join(dir, "main.tf"), []byte("resource \"google_cloud_run_v2_service_iam_member\" \"public\" {\n  member = \"allUsers\"\n}\n"), 0o600)
+	if err := CheckServiceConfig(dir); err == nil || !strings.Contains(err.Error(), "allUsers") {
+		t.Errorf("expected CheckServiceConfig refusal for allUsers IAM block, got %v", err)
+	}
+}
+
+func TestCheckOwnerInvokerIAMLockPolicyData(t *testing.T) {
+	bffSA := "bff-runtime@example.invalid"
+	ownerPlan := func(policyData any) []any {
+		iamVals := map[string]any{"name": "notes-owner"}
+		if policyData != nil {
+			iamVals["policy_data"] = policyData
+		}
+		return []any{
+			map[string]any{"type": "google_cloud_run_v2_service", "values": map[string]any{"name": "notes-owner", "ingress": "INGRESS_TRAFFIC_INTERNAL_ONLY", "invoker_iam_disabled": false, "iap_enabled": false}},
+			map[string]any{"type": "google_cloud_run_v2_service_iam_policy", "values": iamVals},
+		}
+	}
+	validPolicy := `{"bindings":[{"role":"roles/run.invoker","members":["serviceAccount:` + bffSA + `"]}]}`
+	if err := CheckOwnerInvokerIAMLock(ownerPlan(validPolicy), bffSA, []string{"notes-owner"}); err != nil {
+		t.Fatalf("expected valid iam_policy plan to pass, got: %v", err)
+	}
+	badCases := []struct {
+		name       string
+		policyData any
+	}{
+		{"allUsers", `{"bindings":[{"role":"roles/run.invoker","members":["allUsers"]}]}`},
+		{"allAuthenticatedUsers", `{"bindings":[{"role":"roles/run.invoker","members":["allAuthenticatedUsers"]}]}`},
+		{"excessive_role", `{"bindings":[{"role":"roles/run.invoker","members":["serviceAccount:` + bffSA + `"]},{"role":"roles/run.admin","members":["serviceAccount:` + bffSA + `"]}]}`},
+		{"unauthorized_invoker", `{"bindings":[{"role":"roles/run.invoker","members":["serviceAccount:web@example.invalid"]}]}`},
+		{"malformed_json", `{"bindings":[`},
+		{"missing_policy_data", nil},
+		{"missing_bindings", `{}`},
+		{"conditional_binding", `{"bindings":[{"role":"roles/run.invoker","members":["serviceAccount:` + bffSA + `"],"condition":{"title":"c","expression":"true"}}]}`},
+	}
+	for _, tc := range badCases {
+		if err := CheckOwnerInvokerIAMLock(ownerPlan(tc.policyData), bffSA, []string{"notes-owner"}); err == nil {
+			t.Errorf("expected CheckOwnerInvokerIAMLock refusal for iam_policy case %s", tc.name)
+		}
 	}
 }

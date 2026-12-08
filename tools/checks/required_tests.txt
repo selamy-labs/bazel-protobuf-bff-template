@@ -51,6 +51,7 @@
 //web/e2e:video_evidence_test e2e
 //web/lint:eslint_test build-test
 //web/lint:eslint_witness_test build-test
+//web/lint:bff_only_witness_test build-test
 @bff_template_quality//checks/complexity:complexity_test build-test
 @bff_template_quality//checks/mutation:mutation_test build-test
 @bff_template_quality//checks/mutation:mutation_cmd_test build-test
@@ -81,6 +82,7 @@
 //bff/telemetry:e2e_receiver_test build-test
 //clients/python/notes_cli:cli_test build-test
 //clients/python/notes_tui:tui_test build-test
+//clients/python/testing:bff_only_test build-test
 //web/e2e:cli_web_roundtrip_e2e_test e2e
 //:publish_runtime_test build-test
 //:web_video_evidence_script_test build-test

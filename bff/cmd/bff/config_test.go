@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -10,9 +11,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	connect "connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+
+	authv1 "example.com/bfftemplate/api/template/auth/v1"
+	"example.com/bfftemplate/api/template/auth/v1/authv1connect"
 	"example.com/bfftemplate/bff/adapters/identity/oidc"
 	"example.com/bfftemplate/bff/adapters/memory"
 	"example.com/bfftemplate/bff/identity"
@@ -407,5 +414,90 @@ func TestProductionWebRootAndSignInClientPrecedence(t *testing.T) {
 		if err != nil || parsed.webRoot != c.root || parsed.signInClientID != c.clientID {
 			t.Fatalf("web configuration: root %q, client %q, error %v", parsed.webRoot, parsed.signInClientID, err)
 		}
+	}
+}
+
+func TestProductionWebEnforcesStrictCSPAndConnectSignInService(t *testing.T) {
+	site := productionWebServer(t, webFixture(t), "browser-client")
+	for _, route := range []string{"/", "/main.js", "/config.json"} {
+		resp, err := site.Client().Get(site.URL + route)
+		if err != nil || !strings.Contains(resp.Header.Get("Content-Security-Policy"), "connect-src 'self'") || resp.Header.Get("X-Content-Type-Options") != "nosniff" {
+			t.Fatalf("%s security headers invalid: err=%v hdr=%v", route, err, resp)
+		}
+		_ = resp.Body.Close()
+	}
+	var issuerServer *httptest.Server
+	issuerServer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		docs := map[string]any{"/.well-known/openid-configuration": map[string]any{"issuer": issuerServer.URL, "authorization_endpoint": issuerServer.URL + "/authorize", "token_endpoint": issuerServer.URL + "/token"}, "/token": map[string]any{"id_token": "tok-1"}}
+		if doc, ok := docs[r.URL.Path]; ok {
+			_ = json.NewEncoder(w).Encode(doc)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer issuerServer.Close()
+	parsed, err := parse([]string{"--allowed-origin=https://app.example.com", "--verifier-issuer=" + issuerServer.URL, "--verifier-audience=bff", "--verifier-jwks-url=" + issuerServer.URL + "/jwks", "--signin-client-id=browser-client", "--web-root=" + webFixture(t)}, noEnvironment)
+	config, cfgErr := configure(parsed, withVerifier)
+	if err != nil || cfgErr != nil {
+		t.Fatalf("setup failed: %v / %v", err, cfgErr)
+	}
+	config.Logger = slog.New(slog.DiscardHandler)
+	relaySite := httptest.NewServer(server.NewHandler(config))
+	defer relaySite.Close()
+	client := authv1connect.NewSignInServiceClient(connect.NewClient(connecthttp.NewTransport(relaySite.Client(), relaySite.URL)))
+	disc, dErr := client.GetSignInDiscovery(t.Context(), &authv1.GetSignInDiscoveryRequest{})
+	exch, eErr := client.ExchangeSignInCode(t.Context(), &authv1.ExchangeSignInCodeRequest{Code: "abc", RedirectUri: "https://app.example.com/", ClientId: "browser-client", CodeVerifier: "v1"})
+	if dErr != nil || disc.GetIssuer() != issuerServer.URL || disc.GetAuthorizationEndpoint() != issuerServer.URL+"/authorize" || eErr != nil || exch.GetIdToken() != "tok-1" {
+		t.Fatalf("SignInService = (%+v,%v) / (%+v,%v)", disc, dErr, exch, eErr)
+	}
+	_, mismatchErr := client.ExchangeSignInCode(t.Context(), &authv1.ExchangeSignInCodeRequest{Code: "abc", RedirectUri: "https://app.example.com/", ClientId: "other", CodeVerifier: "v1"})
+	rawDisc, rawErr := relaySite.Client().Get(relaySite.URL + "/_bff/oidc/discovery")
+	unconfigured := productionWebServer(t, webFixture(t), "")
+	_, uncfgErr := authv1connect.NewSignInServiceClient(connect.NewClient(connecthttp.NewTransport(unconfigured.Client(), unconfigured.URL))).GetSignInDiscovery(t.Context(), &authv1.GetSignInDiscoveryRequest{})
+	if mismatchErr == nil || rawErr != nil || rawDisc.StatusCode != http.StatusNotFound || uncfgErr == nil {
+		t.Fatalf("refusals mismatch=%v raw=(%v,%v) uncfg=%v", mismatchErr, rawErr, rawDisc, uncfgErr)
+	}
+}
+
+func TestOIDCRelayExchangeRejectsMismatchedClientIDWithoutOutboundHTTP(t *testing.T) {
+	var hits atomic.Int32
+	var issuerServer *httptest.Server
+	issuerServer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		docs := map[string]any{
+			"/.well-known/openid-configuration": map[string]any{
+				"issuer":                 issuerServer.URL,
+				"authorization_endpoint": issuerServer.URL + "/authorize",
+				"token_endpoint":         issuerServer.URL + "/token",
+			},
+			"/token": map[string]any{"id_token": "tok-ok"},
+		}
+		if doc, ok := docs[r.URL.Path]; ok {
+			_ = json.NewEncoder(w).Encode(doc)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer issuerServer.Close()
+
+	relay := newOIDCRelay(issuerServer.URL, "browser-client")
+	for _, tc := range [][4]string{
+		{"abc", "https://app.example.com/", "wrong-client", "v1"},
+		{"", "https://app.example.com/", "browser-client", "v1"},
+		{"abc", "", "browser-client", "v1"},
+		{"abc", "https://app.example.com/", "browser-client", ""},
+	} {
+		if _, err := relay.Exchange(t.Context(), tc[0], tc[1], tc[2], tc[3]); err == nil {
+			t.Fatalf("expected Exchange rejection for %q", tc)
+		}
+		if got := hits.Load(); got != 0 {
+			t.Fatalf("expected 0 outbound issuer HTTP requests on rejected Exchange %q, got %d", tc, got)
+		}
+	}
+	tok, err := relay.Exchange(t.Context(), "abc", "https://app.example.com/", "browser-client", "v1")
+	if err != nil || tok != "tok-ok" || hits.Load() != 2 {
+		t.Fatalf("expected valid Exchange to succeed with 2 requests, got tok=%q err=%v hits=%d", tok, err, hits.Load())
 	}
 }

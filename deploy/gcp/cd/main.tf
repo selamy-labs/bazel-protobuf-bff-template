@@ -57,6 +57,19 @@ resource "google_project_iam_member" "production_run" {
   }
 }
 
+resource "google_project_iam_custom_role" "run_audit" {
+  project     = var.project_id
+  role_id     = "bffProductionRunAudit"
+  title       = "Read Cloud Run owner service config and IAM lock"
+  permissions = ["run.services.list", "run.services.get", "run.services.getIamPolicy"]
+}
+
+resource "google_project_iam_member" "run_audit" {
+  project = var.project_id
+  role    = google_project_iam_custom_role.run_audit.name
+  member  = "serviceAccount:${google_service_account.production_deployer.email}"
+}
+
 resource "google_service_account_iam_member" "production_runtime_user" {
   service_account_id = "projects/${var.project_id}/serviceAccounts/${var.runtime_service_account}"
   role               = "roles/iam.serviceAccountUser"
@@ -136,6 +149,10 @@ resource "google_cloudbuild_trigger" "production" {
       condition     = var.state_bucket != var.bundle_bucket
       error_message = "Writable OpenTofu state_bucket must be separate from immutable reviewed bundle_bucket."
     }
+    precondition {
+      condition     = !contains(var.owner_services, var.service_name)
+      error_message = "owner_services must not include the public BFF service_name."
+    }
   }
 
   pubsub_config {
@@ -169,6 +186,7 @@ resource "google_cloudbuild_trigger" "production" {
         "BFF_SERVICE=${var.service_name}",
         "BFF_RUNTIME_SA=${var.runtime_service_account}",
         "BFF_NOTES_BUCKET=${var.notes_bucket}",
+        "BFF_OWNER_SERVICES=${jsonencode(sort(tolist(var.owner_services)))}",
         "BFF_SCOPE=${jsonencode(var.expected_changes)}",
         "BFF_GUARD_B64=${base64encode(file("${path.module}/plan_guard.py"))}",
       ]

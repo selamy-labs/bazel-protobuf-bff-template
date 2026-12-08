@@ -195,9 +195,12 @@ go_library(
         ":defect_interceptors",
         "//bff/transport:cors.go",
         "//bff/transport:handlers.go",
+        "//bff/transport:signin.go",
     ],
     importpath = "example.com/bfftemplate/bff/transport",
     deps = [
+        "//api:auth_connect_go",
+        "//api:auth_go",
         "//api:notes_connect_go",
         "//api:notes_go",
         "//bff/app",

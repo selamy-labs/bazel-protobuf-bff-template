@@ -69,6 +69,10 @@ IGNORED_TOP_DIRS = frozenset(
 )
 
 
+_MIN_FIELD_PARTS = 2
+_EXIT_REFUSAL = 11
+
+
 @dataclass(frozen=True)
 class Citation:
     citing_file: str
@@ -149,7 +153,7 @@ def _git_tree_top_dirs(root: Path, ref: str) -> set[str]:
     for line in res.stdout.splitlines():
         meta, sep, name = line.partition("\t")
         meta_parts = meta.split()
-        if sep and len(meta_parts) >= 2 and meta_parts[1] == "tree" and _is_valid_top_dir_name(name):
+        if sep and len(meta_parts) >= _MIN_FIELD_PARTS and meta_parts[1] == "tree" and _is_valid_top_dir_name(name):
             dirs.add(name)
     return dirs
 
@@ -184,7 +188,7 @@ def _parse_baseline_text(text: str, source_label: str) -> list[tuple[int, str, s
         if not line or line.startswith("#"):
             continue
         parts = raw_line.split("\t")
-        if len(parts) < 2 or not parts[0].strip() or not parts[1].strip():
+        if len(parts) < _MIN_FIELD_PARTS or not parts[0].strip() or not parts[1].strip():
             raise ValueError(f"{source_label}:{lineno}: expected '<citing_file>\\t<cited_path>'")
         entries.append((lineno, parts[0].strip(), parts[1].strip()))
     return entries
@@ -260,9 +264,8 @@ def _resolve_backtick_target(root: Path, doc: Path, span: str, known_top: bool) 
     return resolved_rel, exists
 
 
-def _extract_backtick_paths(
-    root: Path, doc: Path, rel_doc: str, lineno: int, line: str, top_dirs: frozenset[str]
-) -> list[Citation]:
+def _extract_backtick_paths(root: Path, doc: Path, lineno: int, line: str, top_dirs: frozenset[str]) -> list[Citation]:
+    rel_doc = doc.relative_to(root).as_posix()
     found: list[Citation] = []
     for match in BACKTICK_RE.finditer(line):
         span = match.group(1).strip()
@@ -351,7 +354,7 @@ def scan_document(root: Path, doc: Path, top_dirs: frozenset[str]) -> list[Citat
         if in_fence:
             continue
         citations.extend(_extract_markdown_links(root, doc, rel_doc, lineno, line))
-        citations.extend(_extract_backtick_paths(root, doc, rel_doc, lineno, line, top_dirs))
+        citations.extend(_extract_backtick_paths(root, doc, lineno, line, top_dirs))
     citations.extend(_extract_spec_tree_citations(root, rel_doc, lines))
     return citations
 
@@ -588,10 +591,10 @@ def main(argv: list[str] | None = None) -> int:
         baseline = candidate if candidate.exists() else baseline.resolve()
 
     rc, findings, summary = check_repository(root, baseline, args.base)
-    if rc == 11:
+    if rc == _EXIT_REFUSAL:
         for line in findings:
             print(line, file=sys.stderr)
-        return 11
+        return _EXIT_REFUSAL
     for line in findings:
         print(line)
     print(summary)
