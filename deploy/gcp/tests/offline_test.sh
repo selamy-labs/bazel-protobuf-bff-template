@@ -20,9 +20,11 @@ expect() { # expect <name> <want> <mutation> [tofu]
     hard_coded_project) replace "$T/s/versions.tf" '  project = jsondecode(file(var.inputs_file)).contract.project_id' '  project = "some-real-project"' ;;
     import_block) printf '\nimport {\n  to = google_cloud_run_v2_service.bff\n  id = "existing"\n}\n' >>"$T/s/main.tf" ;;
     data_source) printf '\ndata "google_project" "p" {\n}\n' >>"$T/s/main.tf" ;;
-    admin_invoker) replace "$T/s/main.tf" '  role     = "roles/run.invoker"' '  role     = "roles/run.admin"' ;;
+    admin_invoker) printf '\nresource "google_cloud_run_v2_service_iam_member" "extra" {\n  project  = google_cloud_run_v2_service.bff.project\n  location = google_cloud_run_v2_service.bff.location\n  name     = google_cloud_run_v2_service.bff.name\n  role     = "roles/run.admin"\n  member   = "serviceAccount:caller@example.invalid"\n}\n' >>"$T/s/main.tf" ;;
+    allusers_invoker) printf '\nresource "google_cloud_run_v2_service_iam_member" "extra" {\n  project  = google_cloud_run_v2_service.bff.project\n  location = google_cloud_run_v2_service.bff.location\n  name     = google_cloud_run_v2_service.bff.name\n  role     = "roles/run.invoker"\n  member   = "allUsers"\n}\n' >>"$T/s/main.tf" ;;
+    invoker_iam_enabled_on_public_bff) replace "$T/s/main.tf" '  invoker_iam_disabled = true' '  invoker_iam_disabled = false' ;;
     module_block) printf '\nmodule "extra" {\n  source = "./extra"\n}\n' >>"$T/s/main.tf"; mkdir -p "$T/s/extra"; printf 'resource "google_storage_bucket" "b" {\n  name     = "b"\n  location = "US"\n}\n' >"$T/s/extra/main.tf" ;;
-    unformatted) replace "$T/s/main.tf" '  name     = "bff"' '  name="bff"' ;;
+    unformatted) replace "$T/s/main.tf" '  name                 = "bff"' '  name="bff"' ;;
     rollback_changes_more) replace "$T/s/main.tf" '      max_instance_count = local.inputs.bounds.max_instances' '      max_instance_count = local.inputs.release.previous_digest == null ? local.inputs.bounds.max_instances : 1' ;;
     plain_http_telemetry) replace "$T/inputs.json" '"endpoint": "https://otel.example.invalid"' '"endpoint": "http://otel.example.invalid"' ;;
     null_sample_ratio) replace "$T/inputs.json" '"sample_ratio": 1' '"sample_ratio": null' ;;
@@ -448,6 +450,8 @@ expect "a provider region bound to the wrong field" 1 provider_region_wrong_fiel
 expect "an import block" 1 import_block
 expect "a data source" 1 data_source
 expect "an invoker role wider than invoke" 1 admin_invoker
+expect "an allUsers invoker binding" 1 allusers_invoker
+expect "public bff missing invoker_iam_disabled" 1 invoker_iam_enabled_on_public_bff
 expect "a module that adds a resource" 1 module_block
 expect "unformatted configuration" 1 unformatted
 expect "a rollback that changes more than the digest and its revision" 1 rollback_changes_more

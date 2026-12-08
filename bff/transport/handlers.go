@@ -17,6 +17,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"example.com/bfftemplate/api/template/auth/v1/authv1connect"
 	notesv1 "example.com/bfftemplate/api/template/notes/v1"
 	"example.com/bfftemplate/api/template/notes/v1/notesv1connect"
 	"example.com/bfftemplate/bff/app"
@@ -65,6 +66,7 @@ func (l Limits) Check() error {
 // Options configures the handler. Limits must have passed Check.
 type Options struct {
 	Web               http.Handler
+	SignIn            SignInRelay
 	Telemetry         connect.ServerInterceptor
 	Notes             *app.Notes
 	Authenticator     identity.Authenticator
@@ -84,6 +86,11 @@ func NewHandler(options Options) http.Handler {
 	notesv1connect.RegisterNoteServiceHandler(server, notes{app: options.Notes})
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, server, connecthttp.WithReadMaxBytes(options.Limits.MaxRequestBytes))
+	if options.SignIn != nil {
+		signInServer := connect.NewServer(interceptors[:len(interceptors)-1]...)
+		authv1connect.RegisterSignInServiceHandler(signInServer, signIn{relay: options.SignIn})
+		connecthttp.Mount(mux, signInServer, connecthttp.WithReadMaxBytes(options.Limits.MaxRequestBytes))
+	}
 	if options.Web != nil {
 		mux.Handle("/", options.Web)
 	}

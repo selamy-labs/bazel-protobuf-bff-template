@@ -1,9 +1,8 @@
 // Sign-in for the production page (spec 012 FR-016): the authorization code flow with a proof key (PKCE,
 // RFC 7636) against any issuer that publishes its endpoints by discovery and signs identity tokens, which is
-// what an OpenID Connect provider does. The page keeps the identity token as the bearer credential for the
-// generated client. The server verifies its signature, issuer, audience and expiry (bff/adapters/identity/oidc);
-// the checks here only keep a token that is plainly not for this page out of the session, and say who is
-// signed in. No library: the flow is two requests, and the token is opaque to the page.
+// what an OpenID Connect provider does. Discovery and code exchange run through the BFF over Connect (Row 95).
+// The page keeps the identity token as the bearer credential for the generated client. The server verifies its
+// signature, issuer, audience and expiry (bff/adapters/identity/oidc).
 
 /** What the page's configuration says: the issuer, and the client this page is registered as. */
 export type SignInConfig = { issuer: string; clientId: string };
@@ -17,9 +16,23 @@ export type Session = {
   clientId: string;
 };
 
+/** The generated Connect SignInService client surface used by sign-in; never raw browser fetch. */
+export type SignInTransport = {
+  getSignInDiscovery: (request: Record<string, never>) => Promise<{
+    issuer: string;
+    authorizationEndpoint: string;
+  }>;
+  exchangeSignInCode: (request: {
+    code: string;
+    redirectUri: string;
+    clientId: string;
+    codeVerifier: string;
+  }) => Promise<{ idToken: string }>;
+};
+
 /** The browser pieces the flow touches, so a test supplies its own. */
 export type Ports = {
-  fetch: typeof fetch;
+  client: SignInTransport;
   storage: Pick<Storage, "getItem" | "setItem" | "removeItem">;
   crypto: Pick<Crypto, "getRandomValues" | "subtle">;
   now: () => number;
@@ -48,7 +61,6 @@ type Pending = {
   state: string;
   nonce: string;
   redirectUri: string;
-  tokenEndpoint: string;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -93,43 +105,23 @@ function endpoint(value: unknown): value is string {
   }
 }
 
-async function json(response: Response | null): Promise<unknown> {
-  if (response === null || !response.ok) {
-    return null;
-  }
-  return response.json().catch(() => null);
-}
-
-/** Reads the issuer's endpoints from its discovery document, which must name the same issuer. */
+/** Reads the issuer's authorization endpoint through the BFF Connect SignInService. */
 async function discover(
   config: SignInConfig,
   ports: Ports,
-): Promise<{ authorizationEndpoint: string; tokenEndpoint: string }> {
+): Promise<{ authorizationEndpoint: string }> {
   if (!endpoint(config.issuer) || config.clientId.trim() === "") {
     throw new SignInError("discovery");
   }
-  const location = config.issuer.replace(/\/$/, "") + "/.well-known/openid-configuration";
-  const document = await json(
-    await ports
-      .fetch(location, {
-        redirect: "error",
-        credentials: "omit",
-        cache: "no-store",
-      })
-      .catch(() => null),
-  );
+  const document = await ports.client.getSignInDiscovery({}).catch(() => null);
   if (
-    !isRecord(document) ||
+    document === null ||
     document.issuer !== config.issuer ||
-    !endpoint(document.authorization_endpoint) ||
-    !endpoint(document.token_endpoint)
+    !endpoint(document.authorizationEndpoint)
   ) {
     throw new SignInError("discovery");
   }
-  return {
-    authorizationEndpoint: document.authorization_endpoint,
-    tokenEndpoint: document.token_endpoint,
-  };
+  return { authorizationEndpoint: document.authorizationEndpoint };
 }
 
 /** Starts a sign-in: remembers this tab's proof and state, and returns where to send the browser. */
@@ -139,13 +131,12 @@ export async function begin(
   ports: Ports,
 ): Promise<string> {
   ports.storage.removeItem(attemptKey);
-  const { authorizationEndpoint, tokenEndpoint } = await discover(config, ports);
+  const { authorizationEndpoint } = await discover(config, ports);
   const pending: Pending = {
     verifier: random(ports),
     state: random(ports),
     nonce: random(ports),
     redirectUri,
-    tokenEndpoint,
   };
   ports.storage.setItem(pendingKey, JSON.stringify(pending));
   const url = new URL(authorizationEndpoint);
@@ -199,8 +190,7 @@ function isPending(value: unknown): value is Pending {
     typeof value.state === "string" &&
     typeof value.verifier === "string" &&
     typeof value.nonce === "string" &&
-    typeof value.redirectUri === "string" &&
-    endpoint(value.tokenEndpoint)
+    typeof value.redirectUri === "string"
   );
 }
 
@@ -253,7 +243,7 @@ function toSession(token: string, config: SignInConfig, nonce: string, now: numb
   };
 }
 
-/** Finishes a sign-in: the state must be this tab's, and the token must be for this client from this issuer. */
+/** Finishes a sign-in via the BFF Connect SignInService: the state must be this tab's, and the token for this client. */
 export async function complete(config: SignInConfig, back: Return, ports: Ports): Promise<Session> {
   ports.storage.removeItem(sessionKey);
   ports.storage.removeItem(attemptKey);
@@ -266,29 +256,21 @@ export async function complete(config: SignInConfig, back: Return, ports: Ports)
   }
   const attempt = random(ports);
   ports.storage.setItem(attemptKey, attempt);
-  const body = new URLSearchParams({
-    grant_type: "authorization_code",
-    code: back.code,
-    redirect_uri: pending.redirectUri,
-    client_id: config.clientId,
-    code_verifier: pending.verifier,
-  });
-  const request: RequestInit = {
-    redirect: "error",
-    credentials: "omit",
-    cache: "no-store",
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body,
-  };
-  const issued = await json(await ports.fetch(pending.tokenEndpoint, request).catch(() => null));
-  if (!isRecord(issued) || typeof issued.id_token !== "string") {
+  const issued = await ports.client
+    .exchangeSignInCode({
+      code: back.code,
+      redirectUri: pending.redirectUri,
+      clientId: config.clientId,
+      codeVerifier: pending.verifier,
+    })
+    .catch(() => null);
+  if (issued === null || issued.idToken === "") {
     throw new SignInError("token");
   }
   if (ports.storage.getItem(attemptKey) !== attempt) {
     throw new SignInError("state");
   }
-  const session = toSession(issued.id_token, config, pending.nonce, ports.now());
+  const session = toSession(issued.idToken, config, pending.nonce, ports.now());
   ports.storage.removeItem(attemptKey);
   ports.storage.setItem(sessionKey, JSON.stringify(session));
   return session;

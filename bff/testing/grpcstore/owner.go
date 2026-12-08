@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -35,6 +36,9 @@ import (
 // OwnerHeader carries the BFF-authenticated owner subject to the fake Notes gRPC owner.
 const OwnerHeader = "x-notes-owner"
 
+// CallerTokenHeader carries the BFF service credential proving the caller is the BFF, never a direct client.
+const CallerTokenHeader = "x-bff-caller-token"
+
 const (
 	servicePathPrefix = "/template.notes.v1.NoteService/"
 	requestsPath      = "/_fake/requests"
@@ -47,9 +51,10 @@ var noteIDPattern = regexp.MustCompile(`\A[a-z0-9-]{1,64}\z`)
 
 // OwnerConfig configures the stateful fake Notes gRPC owner.
 type OwnerConfig struct {
-	Addr       string
-	StateDir   string
-	LedgerPath string
+	Addr        string
+	StateDir    string
+	LedgerPath  string
+	CallerToken string
 }
 
 // RequestRecord records one gRPC invocation received by the fake owner.
@@ -75,11 +80,13 @@ type OwnerSummary struct {
 }
 
 // Owner is a loopback-only HTTP/2 fake downstream owner implementing template.notes.v1.NoteService.
+// FAKE: runtime fake downstream Notes owner for bff-dev/CI; planned real provider is a Cloud Run template.notes.v1.NoteService gRPC owner service authenticated via BFF service-account invoker IAM (https://github.com/selamy-labs/bazel-protobuf-bff-template/issues/60).
 type Owner struct {
 	listener   net.Listener
 	server     *http.Server
 	store      *local.Store
 	ledgerPath string
+	bffToken   string
 	mu         sync.Mutex
 	records    []RequestRecord
 }
@@ -99,6 +106,10 @@ func StartOwner(cfg OwnerConfig) (*Owner, error) {
 	}
 	if strings.TrimSpace(cfg.StateDir) == "" {
 		return nil, errors.New("grpcstore owner: StateDir is required")
+	}
+	callerToken := strings.TrimSpace(cfg.CallerToken)
+	if callerToken == "" {
+		return nil, errors.New("grpcstore owner: CallerToken is required")
 	}
 	notesStore, err := local.Open(filepath.Join(cfg.StateDir, "notes"))
 	if err != nil {
@@ -120,6 +131,7 @@ func StartOwner(cfg OwnerConfig) (*Owner, error) {
 		listener:   ln,
 		store:      notesStore,
 		ledgerPath: ledgerPath,
+		bffToken:   callerToken,
 		records:    records,
 	}
 	owner.server = owner.buildHTTPServer()
@@ -138,6 +150,9 @@ func (o *Owner) Addr() string {
 func (o *Owner) Endpoint() string {
 	return "http://" + o.Addr()
 }
+
+// CallerToken returns the BFF caller token required on every owner RPC.
+func (o *Owner) CallerToken() string { return o.bffToken }
 
 // Shutdown gracefully stops accepting new connections and closes the owner server.
 func (o *Owner) Shutdown(ctx context.Context) error {
@@ -314,10 +329,18 @@ func traceFrom(ctx context.Context) *callTrace {
 	return trace
 }
 
-func callerOwner(ctx context.Context) (string, error) {
+// FAKE: loopback caller-token check for the fake downstream Notes owner; planned real provider is a Cloud Run template.notes.v1.NoteService gRPC owner enforcing BFF service-account invoker IAM (https://github.com/selamy-labs/bazel-protobuf-bff-template/issues/60).
+func (h *noteHandler) callerOwner(ctx context.Context) (string, error) {
 	info, ok := connect.CallInfoForServerContext(ctx)
 	if !ok {
 		return "", connect.NewError(connect.CodeUnauthenticated, "authentication is required")
+	}
+	if strings.TrimSpace(info.RequestHeader().Get("Authorization")) != "" {
+		return "", connect.NewError(connect.CodePermissionDenied, "direct client calls to owner are refused; connect to the BFF")
+	}
+	token := strings.TrimSpace(info.RequestHeader().Get(CallerTokenHeader))
+	if subtle.ConstantTimeCompare([]byte(token), []byte(h.owner.bffToken)) != 1 {
+		return "", connect.NewError(connect.CodeUnauthenticated, "BFF caller identity is required")
 	}
 	owner := strings.TrimSpace(info.RequestHeader().Get(OwnerHeader))
 	if owner == "" {
@@ -328,9 +351,9 @@ func callerOwner(ctx context.Context) (string, error) {
 
 func (h *noteHandler) CreateNote(ctx context.Context, req *notesv1.CreateNoteRequest) (*notesv1.CreateNoteResponse, error) {
 	trace := traceFrom(ctx)
-	owner, err := callerOwner(ctx)
+	owner, err := h.callerOwner(ctx)
 	if err != nil {
-		trace.status = "unauthenticated"
+		trace.status = connect.CodeOf(err).String()
 		return nil, err
 	}
 	noteReq := req.GetNote()
@@ -362,9 +385,9 @@ func (h *noteHandler) CreateNote(ctx context.Context, req *notesv1.CreateNoteReq
 
 func (h *noteHandler) GetNote(ctx context.Context, req *notesv1.GetNoteRequest) (*notesv1.GetNoteResponse, error) {
 	trace := traceFrom(ctx)
-	owner, err := callerOwner(ctx)
+	owner, err := h.callerOwner(ctx)
 	if err != nil {
-		trace.status = "unauthenticated"
+		trace.status = connect.CodeOf(err).String()
 		return nil, err
 	}
 	id, ok := parseNoteName(req.GetName())

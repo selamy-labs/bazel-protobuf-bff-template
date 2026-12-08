@@ -196,6 +196,12 @@ func inspectTFBlocks(body *hclsyntax.Body, srcBytes []byte, googleBlocks *[]prov
 				return err
 			}
 		}
+		if block.Type == "resource" && len(block.Labels) > 0 && strings.HasPrefix(block.Labels[0], "google_cloud_run_v2_service_iam") {
+			raw := string(block.Range().SliceBytes(srcBytes))
+			if strings.Contains(raw, "allUsers") || strings.Contains(raw, "allAuthenticatedUsers") {
+				return fmt.Errorf("offline: public IAM member allUsers/allAuthenticatedUsers is forbidden")
+			}
+		}
 	}
 	return nil
 }
@@ -327,10 +333,9 @@ func verifyDeclaredResources(resources []any) error {
 	sort.Strings(declared)
 	expected := []string{
 		"google_cloud_run_v2_service.bff",
-		"google_cloud_run_v2_service_iam_member.public_invoker",
 	}
 	if !equalSlices(declared, expected) {
-		return fmt.Errorf("offline: the resource graph is not the two declared resources")
+		return fmt.Errorf("offline: the resource graph is not the declared bff service resource")
 	}
 	return nil
 }
@@ -345,10 +350,146 @@ func verifyPlannedResources(pvResources []any) error {
 	sort.Strings(planned)
 	expected := []string{
 		"google_cloud_run_v2_service.bff",
-		"google_cloud_run_v2_service_iam_member.public_invoker",
 	}
 	if !equalSlices(planned, expected) {
-		return fmt.Errorf("offline: the resource graph is not the two declared resources")
+		return fmt.Errorf("offline: the planned resource graph is not the declared bff service resource")
+	}
+	return verifyPublicBFFServiceLock(pvResources)
+}
+
+func verifyPublicBFFServiceLock(pvResources []any) error {
+	for _, item := range pvResources {
+		rMap, _ := item.(map[string]any)
+		vals, _ := rMap["values"].(map[string]any)
+		if rMap["address"] == "google_cloud_run_v2_service.bff" && (vals["invoker_iam_disabled"] != true || vals["iap_enabled"] == true) {
+			return fmt.Errorf("offline: public bff service must set invoker_iam_disabled = true without IAP")
+		}
+	}
+	return nil
+}
+
+// CheckOwnerInvokerIAMLock verifies Cloud Run owner services keep invoker IAM enabled, internal ingress, and BFF-only invoker.
+func CheckOwnerInvokerIAMLock(pvResources []any, bffServiceAccount string, ownerServices []string) error {
+	if strings.TrimSpace(bffServiceAccount) == "" {
+		return fmt.Errorf("offline: bffServiceAccount is required")
+	}
+	ownerSet, found, invokers := map[string]struct{}{}, map[string]bool{}, map[string][]string{}
+	for _, name := range ownerServices {
+		ownerSet[name] = struct{}{}
+	}
+	for _, item := range pvResources {
+		rMap, _ := item.(map[string]any)
+		rType, _ := rMap["type"].(string)
+		vals, _ := rMap["values"].(map[string]any)
+		var err error
+		if rType == "google_cloud_run_v2_service" {
+			err = checkOwnerServiceConfig(vals, ownerSet, found)
+		} else if strings.HasPrefix(rType, "google_cloud_run_v2_service_iam_") {
+			err = collectOwnerInvokerMembers(rType, vals, invokers)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return verifyCollectedOwnerInvokers(ownerServices, found, invokers, "serviceAccount:"+bffServiceAccount)
+}
+
+func checkOwnerServiceConfig(vals map[string]any, ownerSet map[string]struct{}, found map[string]bool) error {
+	name, _ := vals["name"].(string)
+	if _, ok := ownerSet[name]; !ok {
+		return nil
+	}
+	found[name] = true
+	if disabled, ok := vals["invoker_iam_disabled"].(bool); !ok || disabled {
+		return fmt.Errorf("offline: owner service %s must keep invoker_iam_disabled = false", name)
+	}
+	if ingress, _ := vals["ingress"].(string); ingress != "INGRESS_TRAFFIC_INTERNAL_ONLY" || vals["iap_enabled"] == true {
+		return fmt.Errorf("offline: owner service %s must set INGRESS_TRAFFIC_INTERNAL_ONLY without IAP", name)
+	}
+	return nil
+}
+
+type iamPolicyBinding struct {
+	Role      string          `json:"role"`
+	Members   []string        `json:"members"`
+	Condition json.RawMessage `json:"condition"`
+}
+
+type iamPolicyDocument struct {
+	Bindings []*iamPolicyBinding `json:"bindings"`
+}
+
+func appendOwnerInvokerMember(svcName, member string, invokers map[string][]string) error {
+	trimmed := strings.TrimSpace(member)
+	if trimmed == "" {
+		return fmt.Errorf("offline: owner IAM contains empty member")
+	}
+	if trimmed == "allUsers" || trimmed == "allAuthenticatedUsers" {
+		return fmt.Errorf("offline: owner IAM grants forbidden public principal %s", trimmed)
+	}
+	invokers[svcName] = append(invokers[svcName], trimmed)
+	return nil
+}
+
+func collectOwnerIAMPolicyMembers(svcName string, vals map[string]any, invokers map[string][]string) error {
+	raw, ok := vals["policy_data"].(string)
+	if !ok || strings.TrimSpace(raw) == "" {
+		return fmt.Errorf("offline: owner IAM policy lacks valid policy_data")
+	}
+	var doc iamPolicyDocument
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil || doc.Bindings == nil {
+		return fmt.Errorf("offline: owner IAM policy has invalid policy_data JSON")
+	}
+	for _, binding := range doc.Bindings {
+		if binding == nil || binding.Members == nil || (len(binding.Condition) > 0 && string(bytes.TrimSpace(binding.Condition)) != "null") {
+			return fmt.Errorf("offline: owner IAM policy contains invalid or conditional binding")
+		}
+		if binding.Role != "roles/run.invoker" {
+			return fmt.Errorf("offline: owner IAM policy grants forbidden role %q", binding.Role)
+		}
+		for _, member := range binding.Members {
+			if err := appendOwnerInvokerMember(svcName, member, invokers); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func collectOwnerInvokerMembers(rType string, vals map[string]any, invokers map[string][]string) error {
+	svcName, _ := vals["name"].(string)
+	if rType == "google_cloud_run_v2_service_iam_policy" {
+		return collectOwnerIAMPolicyMembers(svcName, vals, invokers)
+	}
+	if role, _ := vals["role"].(string); role != "roles/run.invoker" {
+		return fmt.Errorf("offline: owner IAM grants forbidden role %q", role)
+	}
+	rawMembers, _ := vals["members"].([]any)
+	if m, ok := vals["member"].(string); ok && m != "" {
+		rawMembers = append(rawMembers, m)
+	}
+	for _, item := range rawMembers {
+		m, ok := item.(string)
+		if !ok {
+			return fmt.Errorf("offline: owner IAM member must be a string")
+		}
+		if err := appendOwnerInvokerMember(svcName, m, invokers); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func verifyCollectedOwnerInvokers(ownerServices []string, found map[string]bool, invokers map[string][]string, want string) error {
+	for _, name := range ownerServices {
+		if !found[name] || len(invokers[name]) == 0 {
+			return fmt.Errorf("offline: owner service %s missing from plan or lacks BFF invoker binding", name)
+		}
+		for _, member := range invokers[name] {
+			if member != want {
+				return fmt.Errorf("offline: owner service %s allows unauthorized invoker %s (want only %s)", name, member, want)
+			}
+		}
 	}
 	return nil
 }

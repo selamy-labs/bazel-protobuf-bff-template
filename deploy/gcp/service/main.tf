@@ -15,10 +15,11 @@ locals {
 }
 
 resource "google_cloud_run_v2_service" "bff" {
-  name     = "bff"
-  location = local.inputs.contract.region
-  project  = local.inputs.contract.project_id
-  ingress  = "INGRESS_TRAFFIC_ALL"
+  name                 = "bff"
+  location             = local.inputs.contract.region
+  project              = local.inputs.contract.project_id
+  ingress              = "INGRESS_TRAFFIC_ALL"
+  invoker_iam_disabled = true
 
   template {
     service_account                  = local.inputs.contract.runtime_identity
@@ -94,12 +95,5 @@ resource "google_cloud_run_v2_service" "bff" {
   }
 }
 
-# The browser reaches the backend without a platform identity; the application verifies every call's bearer
-# token itself (spec 012 FR-015), and refuses to start without a verifier.
-resource "google_cloud_run_v2_service_iam_member" "public_invoker" {
-  project  = google_cloud_run_v2_service.bff.project
-  location = google_cloud_run_v2_service.bff.location
-  name     = google_cloud_run_v2_service.bff.name
-  role     = "roles/run.invoker"
-  member   = "allUsers"
-}
+# The browser reaches the BFF without allUsers IAM (prohibited by org policy) or IAP; the
+# service sets invoker_iam_disabled = true and verifies every bearer token itself (Row 77 / Row 95).

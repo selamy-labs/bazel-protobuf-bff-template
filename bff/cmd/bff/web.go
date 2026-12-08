@@ -1,12 +1,20 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"strings"
+	"time"
 )
+
+const browserContentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 type browserSignIn struct {
 	Issuer   string `json:"issuer"`
@@ -18,10 +26,93 @@ type browserConfiguration struct {
 	SignIn *browserSignIn `json:"signIn,omitempty"`
 }
 
+type oidcRelay struct {
+	issuer, clientID string
+	client           *http.Client
+}
+
+func newOIDCRelay(issuer, clientID string) *oidcRelay {
+	return &oidcRelay{issuer: issuer, clientID: clientID, client: &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+}
+
+func validOIDCEndpoint(raw any) (string, bool) {
+	text, ok := raw.(string)
+	parsed, err := url.Parse(text)
+	if !ok || text == "" || err != nil || parsed.Host == "" {
+		return "", false
+	}
+	ip := net.ParseIP(parsed.Hostname())
+	return text, parsed.Scheme == "https" || (parsed.Scheme == "http" && ip != nil && ip.IsLoopback())
+}
+
+func doOIDCJSON(client *http.Client, req *http.Request, dst any) error {
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, (64<<10)+1))
+	if resp.StatusCode != http.StatusOK || err != nil || len(raw) > 64<<10 {
+		return errors.New("oidc upstream rejected")
+	}
+	return json.Unmarshal(raw, dst)
+}
+
+func fetchOIDCDiscovery(ctx context.Context, client *http.Client, issuer string) (string, string, error) {
+	base, ok := validOIDCEndpoint(issuer)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(base, "/")+"/.well-known/openid-configuration", nil)
+	var doc map[string]any
+	if !ok || err != nil || doOIDCJSON(client, req, &doc) != nil || doc["issuer"] != issuer {
+		return "", "", errors.New("invalid discovery document")
+	}
+	authURL, okAuth := validOIDCEndpoint(doc["authorization_endpoint"])
+	tokenURL, okTok := validOIDCEndpoint(doc["token_endpoint"])
+	if !okAuth || !okTok {
+		return "", "", errors.New("invalid discovery endpoints")
+	}
+	return authURL, tokenURL, nil
+}
+
+func (r *oidcRelay) Discover(ctx context.Context) (string, string, error) {
+	callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	authURL, _, err := fetchOIDCDiscovery(callCtx, r.client, r.issuer)
+	return r.issuer, authURL, err
+}
+
+func (r *oidcRelay) Exchange(ctx context.Context, code, redirectURI, clientID, codeVerifier string) (string, error) {
+	if r.clientID == "" || clientID != r.clientID ||
+		strings.TrimSpace(code) == "" || strings.TrimSpace(redirectURI) == "" || strings.TrimSpace(codeVerifier) == "" {
+		return "", errors.New("token exchange rejected")
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	_, tokenURL, err := fetchOIDCDiscovery(callCtx, r.client, r.issuer)
+	if err != nil {
+		return "", errors.New("token exchange rejected")
+	}
+	form := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {redirectURI}, "client_id": {clientID}, "code_verifier": {codeVerifier}}
+	req, reqErr := http.NewRequestWithContext(callCtx, http.MethodPost, tokenURL, strings.NewReader(form.Encode()))
+	if reqErr != nil {
+		return "", errors.New("token exchange rejected")
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	var payload struct {
+		IDToken string `json:"id_token"`
+	}
+	if err := doOIDCJSON(r.client, req, &payload); err != nil || payload.IDToken == "" {
+		return "", errors.New("token exchange rejected")
+	}
+	return payload.IDToken, nil
+}
+
 // webHandler serves the packaged browser on the RPC origin. The empty base URL is relative to
 // that origin. Only public sign-in metadata is exposed; credentials and signing keys stay outside.
 func webHandler(root string, signIn *browserSignIn) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", browserContentSecurityPolicy)
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			http.NotFound(w, r)
 			return

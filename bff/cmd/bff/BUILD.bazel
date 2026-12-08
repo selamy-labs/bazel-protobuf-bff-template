@@ -46,11 +46,15 @@ go_test(
     ],
     embed = [":bff_lib"],
     deps = [
+        "//api:auth_connect_go",
+        "//api:auth_go",
         "//bff/adapters/identity/oidc",
         "//bff/adapters/memory",
         "//bff/adapters/store/object",
         "//bff/identity",
         "//bff/server",
+        "@com_connectrpc_connect_v2//:connect",
+        "@com_connectrpc_connect_v2//connecthttp",
     ],
 )
 

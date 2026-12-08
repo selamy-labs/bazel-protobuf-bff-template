@@ -20,6 +20,8 @@ import (
 	"connectrpc.com/connect/v2/connecthttp"
 	"connectrpc.com/connect/v2/connectproto"
 
+	authv1 "example.com/bfftemplate/api/template/auth/v1"
+	"example.com/bfftemplate/api/template/auth/v1/authv1connect"
 	notesv1 "example.com/bfftemplate/api/template/notes/v1"
 	"example.com/bfftemplate/api/template/notes/v1/notesv1connect"
 	"example.com/bfftemplate/bff/adapters/memory"
@@ -692,6 +694,64 @@ func TestLimitsCheck(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
 			t.Errorf("%s: got %v, want %q", name, err, c.want)
+		}
+	}
+}
+
+type stubSignInRelay struct {
+	disc func(context.Context) (string, string, error)
+	exch func(context.Context) (string, error)
+}
+
+func (s stubSignInRelay) Discover(ctx context.Context) (string, string, error) { return s.disc(ctx) }
+func (s stubSignInRelay) Exchange(ctx context.Context, _, _, _, _ string) (string, error) {
+	return s.exch(ctx)
+}
+
+func TestSignInServiceConnectTransport(t *testing.T) {
+	newClient := func(relay transport.SignInRelay, bounds transport.Limits) authv1connect.SignInServiceClient {
+		srv := httptest.NewServer(transport.NewHandler(transport.Options{SignIn: relay, Notes: app.New(panicStore{}), Authenticator: testidentity.Authenticator{}, AllowedOrigin: origin, Logger: slog.New(slog.NewJSONHandler(&syncBuffer{}, nil)), Limits: bounds}))
+		t.Cleanup(srv.Close)
+		return authv1connect.NewSignInServiceClient(connect.NewClient(connecthttp.NewTransport(srv.Client(), srv.URL)))
+	}
+	var discErr, exchErr error
+	authURL, discReq := "https://issuer.example/authorize", &authv1.GetSignInDiscoveryRequest{}
+	req := &authv1.ExchangeSignInCodeRequest{Code: "c1", RedirectUri: "https://app.example.com/", ClientId: "cid", CodeVerifier: "v1"}
+	client := newClient(stubSignInRelay{
+		disc: func(context.Context) (string, string, error) { return "https://issuer.example/", authURL, discErr },
+		exch: func(context.Context) (string, error) { return "id-tok-1", exchErr },
+	}, limits)
+	disc, dErr := client.GetSignInDiscovery(t.Context(), discReq)
+	exch, eErr := client.ExchangeSignInCode(t.Context(), req)
+	if dErr != nil || disc.GetAuthorizationEndpoint() != authURL || eErr != nil || exch.GetIdToken() != "id-tok-1" {
+		t.Fatalf("SignInService = (%+v,%v) / (%+v,%v)", disc, dErr, exch, eErr)
+	}
+	_, err := client.ExchangeSignInCode(t.Context(), &authv1.ExchangeSignInCodeRequest{})
+	requireCode(t, err, connect.CodeInvalidArgument)
+	discErr, exchErr = errors.New("down"), errors.New("rejected")
+	_, dErr = client.GetSignInDiscovery(t.Context(), discReq)
+	_, eErr = client.ExchangeSignInCode(t.Context(), req)
+	requireCode(t, dErr, connect.CodeUnavailable)
+	requireCode(t, eErr, connect.CodeUnavailable)
+	tight := transport.Limits{DefaultDeadline: 100 * time.Millisecond, MaxDeadline: 150 * time.Millisecond, MaxRequestBytes: 64 << 10}
+	var seen time.Duration
+	wait := func(ctx context.Context) error {
+		if d, ok := ctx.Deadline(); ok {
+			seen = time.Until(d)
+		}
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	bounded := newClient(stubSignInRelay{disc: func(ctx context.Context) (string, string, error) { return "", "", wait(ctx) }, exch: func(ctx context.Context) (string, error) { return "", wait(ctx) }}, tight)
+	for _, call := range []func(context.Context) error{
+		func(ctx context.Context) error { _, err := bounded.GetSignInDiscovery(ctx, discReq); return err },
+		func(ctx context.Context) error { _, err := bounded.ExchangeSignInCode(ctx, req); return err },
+	} {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		requireCode(t, call(ctx), connect.CodeDeadlineExceeded)
+		cancel()
+		if seen <= 0 || seen > tight.MaxDeadline {
+			t.Fatalf("sign-in deadline %v exceeded max %v", seen, tight.MaxDeadline)
 		}
 	}
 }

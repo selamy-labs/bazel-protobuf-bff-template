@@ -12,7 +12,10 @@ import (
 	"time"
 
 	connect "connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
 
+	notesv1 "example.com/bfftemplate/api/template/notes/v1"
+	"example.com/bfftemplate/api/template/notes/v1/notesv1connect"
 	"example.com/bfftemplate/bff/ports"
 )
 
@@ -30,9 +33,9 @@ func mustStartOwner(t *testing.T, cfg OwnerConfig) *Owner {
 	return owner
 }
 
-func mustOpenStore(t *testing.T, endpoint string) *Store {
+func mustOpenStore(t *testing.T, endpoint, callerToken string) *Store {
 	t.Helper()
-	store, err := Open(endpoint)
+	store, err := Open(endpoint, callerToken)
 	if err != nil {
 		t.Fatalf("open grpc store: %v", err)
 	}
@@ -47,38 +50,43 @@ func TestConfigAndEndpointValidation(t *testing.T) {
 		{
 			name: "open rejects https",
 			fn: func() error {
-				_, err := Open("https://127.0.0.1:8080")
+				_, err := Open("https://127.0.0.1:8080", "tok")
 				return err
 			},
 		},
 		{
 			name: "open rejects non-loopback host",
 			fn: func() error {
-				_, err := Open("http://example.com:8080")
+				_, err := Open("http://example.com:8080", "tok")
 				return err
 			},
 		},
 		{
 			name: "open rejects path",
 			fn: func() error {
-				_, err := Open("http://127.0.0.1:8080/extra")
+				_, err := Open("http://127.0.0.1:8080/extra", "tok")
 				return err
 			},
 		},
 		{
 			name: "owner rejects non-loopback listen addr",
 			fn: func() error {
-				_, err := StartOwner(OwnerConfig{Addr: "0.0.0.0:0", StateDir: t.TempDir()})
+				_, err := StartOwner(OwnerConfig{Addr: "0.0.0.0:0", StateDir: t.TempDir(), CallerToken: "tok"})
 				return err
 			},
 		},
 		{
 			name: "owner rejects empty state dir",
 			fn: func() error {
-				_, err := StartOwner(OwnerConfig{Addr: "127.0.0.1:0"})
+				_, err := StartOwner(OwnerConfig{Addr: "127.0.0.1:0", CallerToken: "tok"})
 				return err
 			},
 		},
+		{"open rejects empty caller token", func() error { _, err := Open("http://127.0.0.1:8080", ""); return err }},
+		{"owner rejects empty caller token", func() error {
+			_, err := StartOwner(OwnerConfig{Addr: "127.0.0.1:0", StateDir: t.TempDir()})
+			return err
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -95,9 +103,10 @@ func TestConfigAndEndpointValidation(t *testing.T) {
 func TestRoundTripWireAndRestartPersistence(t *testing.T) {
 	// Arrange
 	stateDir := t.TempDir()
-	owner := mustStartOwner(t, OwnerConfig{Addr: "127.0.0.1:0", StateDir: stateDir})
+	owner := mustStartOwner(t, OwnerConfig{Addr: "127.0.0.1:0", StateDir: stateDir, CallerToken: "test-bff-caller-token"})
 	addr := owner.Addr()
-	store := mustOpenStore(t, owner.Endpoint())
+	token := owner.CallerToken()
+	store := mustOpenStore(t, owner.Endpoint(), token)
 	note := ports.Note{
 		Owner:      "ana",
 		ID:         "abc123",
@@ -171,7 +180,7 @@ func TestRoundTripWireAndRestartPersistence(t *testing.T) {
 	})
 
 	// Arrange restart on the same address and stateDir
-	restarted := mustStartOwner(t, OwnerConfig{Addr: addr, StateDir: stateDir})
+	restarted := mustStartOwner(t, OwnerConfig{Addr: addr, StateDir: stateDir, CallerToken: token})
 
 	t.Run("restarted owner preserves note state", func(t *testing.T) {
 		reopened, getErr := store.Get(context.Background(), "ana", "abc123")
@@ -193,8 +202,8 @@ func TestRoundTripWireAndRestartPersistence(t *testing.T) {
 
 func TestErrorAndOwnerBoundaryMapping(t *testing.T) {
 	// Arrange
-	owner := mustStartOwner(t, OwnerConfig{Addr: "127.0.0.1:0", StateDir: t.TempDir()})
-	store := mustOpenStore(t, owner.Endpoint())
+	owner := mustStartOwner(t, OwnerConfig{Addr: "127.0.0.1:0", StateDir: t.TempDir(), CallerToken: "test-bff-caller-token"})
+	store := mustOpenStore(t, owner.Endpoint(), owner.CallerToken())
 	if err := store.Put(context.Background(), ports.Note{
 		Owner:      "ana",
 		ID:         "owned1",
@@ -243,8 +252,8 @@ func TestErrorAndOwnerBoundaryMapping(t *testing.T) {
 func TestRoundTripPropertyPreservesNoteFields(t *testing.T) {
 	// Arrange
 	stateDir := t.TempDir()
-	owner := mustStartOwner(t, OwnerConfig{Addr: "127.0.0.1:0", StateDir: stateDir})
-	store := mustOpenStore(t, owner.Endpoint())
+	owner := mustStartOwner(t, OwnerConfig{Addr: "127.0.0.1:0", StateDir: stateDir, CallerToken: "test-bff-caller-token"})
+	store := mustOpenStore(t, owner.Endpoint(), owner.CallerToken())
 	counter := 0
 
 	// Act / Assert
@@ -279,5 +288,37 @@ func TestRoundTripPropertyPreservesNoteFields(t *testing.T) {
 	}, &quick.Config{MaxCount: 25})
 	if err != nil {
 		t.Fatalf("property check failed: %v", err)
+	}
+}
+
+func TestDirectClientCallsToOwnerAreRefused(t *testing.T) {
+	owner := mustStartOwner(t, OwnerConfig{Addr: "127.0.0.1:0", StateDir: t.TempDir(), CallerToken: "test-bff-caller-token"})
+	bffStore := mustOpenStore(t, owner.Endpoint(), owner.CallerToken())
+	if err := bffStore.Put(context.Background(), ports.Note{Owner: "ana", ID: "bff-only-1", Title: "Seed", Body: "ok", CreateTime: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	protocols := new(http.Protocols)
+	protocols.SetUnencryptedHTTP2(true)
+	direct := notesv1connect.NewNoteServiceClient(connect.NewClient(connecthttp.NewTransport(&http.Client{Transport: &http.Transport{Protocols: protocols}}, owner.Endpoint(), connecthttp.WithGRPC())))
+	for _, tc := range []struct {
+		hdr  map[string]string
+		code connect.Code
+	}{
+		{map[string]string{OwnerHeader: "ana"}, connect.CodeUnauthenticated},
+		{map[string]string{OwnerHeader: "ana", CallerTokenHeader: "wrong"}, connect.CodeUnauthenticated},
+		{map[string]string{OwnerHeader: "ana", CallerTokenHeader: owner.CallerToken(), "Authorization": "Bearer test-identity.ana"}, connect.CodePermissionDenied},
+	} {
+		ctx, info := connect.NewClientContext(context.Background())
+		for k, v := range tc.hdr {
+			info.RequestHeader().Set(k, v)
+		}
+		_, getErr := direct.GetNote(ctx, &notesv1.GetNoteRequest{Name: "notes/bff-only-1"})
+		_, putErr := direct.CreateNote(ctx, &notesv1.CreateNoteRequest{Note: &notesv1.Note{Name: "notes/direct-forbidden", Title: "Bypass"}})
+		if connect.CodeOf(getErr) != tc.code || connect.CodeOf(putErr) != tc.code {
+			t.Fatalf("direct owner calls got (%v, %v), want %v", getErr, putErr, tc.code)
+		}
+	}
+	if _, err := bffStore.Get(context.Background(), "ana", "direct-forbidden"); !errors.Is(err, ports.ErrNotFound) {
+		t.Fatalf("direct CreateNote leaked: %v", err)
 	}
 }

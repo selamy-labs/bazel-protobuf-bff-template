@@ -129,6 +129,7 @@ export async function startProductionStack(basePath) {
       `--verifier-issuer=${issuer.origin}`,
       `--verifier-audience=${clientId}`,
       `--verifier-jwks-url=${issuer.jwksUrl}`,
+      `--signin-client-id=${clientId}`,
     ],
     {
       ...process.env,

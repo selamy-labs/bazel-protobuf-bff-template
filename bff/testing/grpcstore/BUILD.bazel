@@ -31,8 +31,10 @@ go_test(
     srcs = ["store_test.go"],
     embed = [":grpcstore"],
     deps = [
+        "//api:notes_connect_go",
         "//api:notes_go",
         "//bff/ports",
         "@com_connectrpc_connect_v2//:connect",
+        "@com_connectrpc_connect_v2//connecthttp",
     ],
 )

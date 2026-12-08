@@ -1,0 +1,49 @@
+syntax = "proto3";
+
+package template.auth.v1;
+
+import "buf/validate/validate.proto";
+
+option go_package = "example.com/bfftemplate/api/template/auth/v1;authv1";
+
+// SignInService mediates browser OIDC discovery and code exchange through the BFF over Connect.
+service SignInService {
+  // GetSignInDiscovery returns the public OIDC issuer and authorization endpoint for browser sign-in.
+  rpc GetSignInDiscovery(GetSignInDiscoveryRequest) returns (GetSignInDiscoveryResponse);
+
+  // ExchangeSignInCode exchanges an OIDC PKCE authorization code for an ID token via the BFF.
+  rpc ExchangeSignInCode(ExchangeSignInCodeRequest) returns (ExchangeSignInCodeResponse);
+}
+
+// GetSignInDiscoveryRequest requests the browser sign-in OIDC discovery metadata.
+message GetSignInDiscoveryRequest {}
+
+// GetSignInDiscoveryResponse carries the OIDC issuer and authorization endpoint.
+message GetSignInDiscoveryResponse {
+  // The configured OIDC issuer URL.
+  string issuer = 1;
+
+  // The OIDC authorization endpoint URL used to start browser sign-in.
+  string authorization_endpoint = 2;
+}
+
+// ExchangeSignInCodeRequest carries the PKCE authorization code exchange parameters.
+message ExchangeSignInCodeRequest {
+  // The OIDC authorization code returned to the browser redirect URI.
+  string code = 1 [(buf.validate.field).string.min_len = 1];
+
+  // The redirect URI originally sent to the OIDC authorization endpoint.
+  string redirect_uri = 2 [(buf.validate.field).string.min_len = 1];
+
+  // The public OIDC client identifier expected by the BFF.
+  string client_id = 3 [(buf.validate.field).string.min_len = 1];
+
+  // The PKCE code verifier matching the authorization request challenge.
+  string code_verifier = 4 [(buf.validate.field).string.min_len = 1];
+}
+
+// ExchangeSignInCodeResponse carries the ID token returned by the OIDC token endpoint.
+message ExchangeSignInCodeResponse {
+  // The signed OIDC ID token issued for the authenticated browser session.
+  string id_token = 1;
+}

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -27,17 +28,19 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	addr := fs.String("addr", "", "loopback listen address, required")
 	stateDir := fs.String("state-dir", "", "directory holding persisted notes and ledger, required")
 	ledgerPath := fs.String("ledger-path", "", "optional override path for the JSONL request ledger")
+	bffToken := fs.String("bff-token", os.Getenv("BFF_CALLER_TOKEN"), "expected BFF caller token (or BFF_CALLER_TOKEN), required")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if *addr == "" || *stateDir == "" {
-		fmt.Fprintln(stderr, "fake-notes-grpc: --addr and --state-dir are required")
+	if *addr == "" || *stateDir == "" || strings.TrimSpace(*bffToken) == "" {
+		fmt.Fprintln(stderr, "fake-notes-grpc: --addr, --state-dir, and --bff-token (or BFF_CALLER_TOKEN) are required")
 		return 2
 	}
 	owner, err := grpcstore.StartOwner(grpcstore.OwnerConfig{
-		Addr:       *addr,
-		StateDir:   *stateDir,
-		LedgerPath: *ledgerPath,
+		Addr:        *addr,
+		StateDir:    *stateDir,
+		LedgerPath:  *ledgerPath,
+		CallerToken: *bffToken,
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "fake-notes-grpc: %v\n", err)

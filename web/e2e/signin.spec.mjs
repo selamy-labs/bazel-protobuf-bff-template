@@ -215,3 +215,32 @@ test("a failed callback clears a session acquired earlier", async ({ notes, stac
   ]);
   expect(request.headers()["authorization"]).toBeUndefined();
 });
+
+test("cross-origin sign-in uses only BFF Connect RPCs and blocks direct issuer fetch", async ({
+  page,
+  stack,
+}) => {
+  stack.configureSignIn({ issuer: stack.issuer.origin, clientId: "bff-hosted-example" });
+  const fetches = [];
+  page.on("request", (r) => {
+    if (r.resourceType() === "fetch" || r.resourceType() === "xhr") fetches.push(r.url());
+  });
+  const doc = await page.goto(stack.origin + basePath);
+  expect(doc?.headers()["content-security-policy"] ?? "").toContain(
+    `connect-src 'self' ${stack.bffUrl}`,
+  );
+  await signIn(page, stack, "ana");
+  expect(fetches.filter((u) => u.startsWith(stack.issuer.origin))).toEqual([]);
+  expect(fetches).toContain(`${stack.bffUrl}/template.auth.v1.SignInService/GetSignInDiscovery`);
+  expect(fetches).toContain(`${stack.bffUrl}/template.auth.v1.SignInService/ExchangeSignInCode`);
+  expect(
+    await page.evaluate(
+      (u) =>
+        fetch(u).then(
+          () => false,
+          () => true,
+        ),
+      `${stack.issuer.origin}/.well-known/openid-configuration`,
+    ),
+  ).toBe(true);
+});

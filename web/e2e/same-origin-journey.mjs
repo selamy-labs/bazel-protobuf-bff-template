@@ -30,12 +30,19 @@ export function sameOriginJourney(test) {
     notes,
     stack,
   }) => {
+    const fetches = [];
+    notes.on("request", (r) => {
+      if (r.resourceType() === "fetch" || r.resourceType() === "xhr") fetches.push(r.url());
+    });
     await signIn(notes, stack, "ana");
     const [request] = await Promise.all([
       notes.waitForRequest((request) => request.url().endsWith("/CreateNote")),
       createNote(notes, "one origin"),
     ]);
     expect(new URL(request.url()).origin).toBe(stack.origin);
+    expect(fetches).toContain(`${stack.origin}/template.auth.v1.SignInService/GetSignInDiscovery`);
+    expect(fetches).toContain(`${stack.origin}/template.auth.v1.SignInService/ExchangeSignInCode`);
+    expect(fetches.filter((u) => new URL(u).origin !== stack.origin)).toEqual([]);
     expect((await request.response()).status()).toBe(200);
     await expect(notes.getByTestId("note-body")).toHaveText("from the production bundle");
     const name = await notes.getByTestId("note-name").textContent();
@@ -67,5 +74,27 @@ export function sameOriginJourney(test) {
       );
       expect(response.status()).toBe(401);
     }
+  });
+
+  test("same-origin CSP connect-src 'self' blocks direct cross-origin issuer fetch", async ({
+    page,
+    stack,
+  }) => {
+    const doc = await page.goto(stack.origin + "/");
+    expect(doc?.headers()["content-security-policy"] ?? "").toContain("connect-src 'self'");
+    const violation = await page.evaluate(async (url) => {
+      let directive = null;
+      document.addEventListener("securitypolicyviolation", (e) => {
+        directive = e.violatedDirective;
+      });
+      const blocked = await fetch(url).then(
+        () => false,
+        () => true,
+      );
+      await new Promise((r) => setTimeout(r, 25));
+      return { blocked, directive };
+    }, stack.issuer.origin + "/.well-known/openid-configuration");
+    expect(violation.blocked).toBe(true);
+    expect(violation.directive).toContain("connect-src");
   });
 }

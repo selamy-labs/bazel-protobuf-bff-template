@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { createNotesClient } from "./transport.js";
+import { createNotesClient, createSignInClient } from "./transport.js";
 
 function capturing(): { headers: Headers[]; restore: () => void } {
   const original = globalThis.fetch;
@@ -40,6 +40,19 @@ test("with no credential, no Authorization header is sent", async () => {
   try {
     await createNotesClient("http://localhost", () => null, { deadlineMs: 1000 })
       .getNote({})
+      .catch(() => undefined);
+    assert.equal(headers.length, 1);
+    assert.equal(headers[0]?.has("Authorization"), false);
+  } finally {
+    restore();
+  }
+});
+
+test("sign-in client uses Connect transport without Authorization", async () => {
+  const { headers, restore } = capturing();
+  try {
+    await createSignInClient("http://localhost", { deadlineMs: 1000 })
+      .getSignInDiscovery({})
       .catch(() => undefined);
     assert.equal(headers.length, 1);
     assert.equal(headers[0]?.has("Authorization"), false);
