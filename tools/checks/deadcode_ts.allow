@@ -1,11 +1,4 @@
 # Exact baseline findings for deadcode-ts (per-symbol allowlist; file-wide knip ignoreIssues is forbidden).
-web/app/signin/SignIn.tsx: unused exported type SignInState
-web/e2e/image-runtime.mjs: unused export freePort
-web/e2e/video-evidence.mjs: unused export DEFAULT_LIMITS
-web/e2e/video-evidence.mjs: unused export EVIDENCE_BOUNDARY
-web/e2e/video-evidence.mjs: unused export EVIDENCE_SCHEMA_VERSION
-web/e2e/video-evidence.mjs: unused export FFMPEG_REVISION
-web/e2e/video-evidence.mjs: unused export playwrightBrowsersPath
 web/e2e/grpc-save-reopen.mjs: unused export allocateLoopbackAddr
 web/e2e/grpc-save-reopen.mjs: unused export extractWebmFrames
 web/e2e/grpc-save-reopen.mjs: unused export runNotesCli

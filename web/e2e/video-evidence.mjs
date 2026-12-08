@@ -16,17 +16,17 @@ import path from "node:path";
 
 import { browserLaunchOptions } from "./stack.mjs";
 
-export const EVIDENCE_SCHEMA_VERSION = "bff-web-video-evidence/v1";
+const EVIDENCE_SCHEMA_VERSION = "bff-web-video-evidence/v1";
 export const DIST_PROVENANCE_SCHEMA_VERSION = "bff-web-dist-provenance/v1";
-export const EVIDENCE_BOUNDARY = "deterministic-ui-fake";
-export const FFMPEG_REVISION = "1013";
+const EVIDENCE_BOUNDARY = "deterministic-ui-fake";
+const FFMPEG_REVISION = "1013";
 
 export const VIEWPORTS = Object.freeze({
   desktop: Object.freeze({ name: "desktop", width: 1280, height: 720 }),
   mobile: Object.freeze({ name: "mobile", width: 390, height: 844 }),
 });
 
-export const DEFAULT_LIMITS = Object.freeze({
+const DEFAULT_LIMITS = Object.freeze({
   maxVideoBytes: 5 * 1024 * 1024,
   maxScreenshotBytes: 2 * 1024 * 1024,
   maxTotalBytes: 20 * 1024 * 1024,
@@ -60,7 +60,7 @@ function assertSafeSegment(value, label) {
   }
 }
 
-export function playwrightBrowsersPath() {
+function playwrightBrowsersPath() {
   const browserDir = process.env.BROWSER_DIR;
   if (!browserDir) {
     throw new Error("video-evidence: BROWSER_DIR is not set; run through Bazel");
