@@ -197,6 +197,29 @@ func TestPublishingRefusesEveryWidening(t *testing.T) {
 	}
 }
 
+func TestAuxJobPassesAndMissingAuxFails(t *testing.T) {
+	p := policy()
+	p.AuxJobs = []string{"prek"}
+	p.JobSteps["prek"] = []string{"run:tools/verify.sh"}
+	p.RequiredRun["prek"] = "tools/verify.sh"
+	p.Runs[1].Env = map[string]string{"EXPECTED_LEGS": "2"}
+	wf := workflow()
+	jobs := wf["jobs"].(map[string]any)
+	jobs["gate"].(map[string]any)["steps"].([]any)[0].(map[string]any)["env"] = map[string]any{"EXPECTED_LEGS": "2"}
+	if errs := Validate(wf, p, legs); len(errs) == 0 {
+		t.Fatal("missing auxiliary job passed")
+	}
+	jobs["prek"] = map[string]any{
+		"runs-on":         "ubuntu-24.04",
+		"timeout-minutes": 10.0,
+		"steps":           []any{map[string]any{"run": "tools/verify.sh"}},
+	}
+	jobs["gate"].(map[string]any)["needs"] = []any{"verify", "prek"}
+	if errs := Validate(wf, p, legs); len(errs) != 0 {
+		t.Fatalf("got %v, want no violations", errs)
+	}
+}
+
 func job(wf map[string]any, name string) map[string]any {
 	return wf["jobs"].(map[string]any)[name].(map[string]any)
 }
