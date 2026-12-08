@@ -94,6 +94,13 @@ echo "measurement: python-lint 1 files; 0 findings; stub"
 exit 0
 STUB
 chmod +x "$tree/tools/checks/python_lint.sh"
+cat >"$tree/tools/checks/unused_targets.sh" <<STUB
+#!/usr/bin/env bash
+[[ "\$(cat "$work/fail" 2>/dev/null)" == unused-targets ]] && { echo "stub failure: unused-targets"; exit 1; }
+echo "measurement: unused-targets 1 rule targets checked; 0 allowlisted; 0 unreachable; stub"
+exit 0
+STUB
+chmod +x "$tree/tools/checks/unused_targets.sh"
 stub "$tree/tools/policy/lock_fixture.sh" toolchain-fixtures
 stub "$tree/tools/hooks/e2e.sh" hook-e2e
 stub "$tree/tools/speckit/bootstrap.sh" speckit-provenance

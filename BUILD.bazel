@@ -261,6 +261,22 @@ sh_test(
     ],
 )
 
+# The Bazel unused-targets witness: planted unreachable rule targets rejected, corrected control passes,
+# real repository allowlist validated, and malformed/wildcard/unjustified allowlists refused with 11.
+sh_test(
+    name = "unused_targets_test",
+    size = "small",
+    srcs = ["tools/checks/unused_targets_test.sh"],
+    args = [
+        "$(rootpath tools/checks/unused_targets.sh)",
+        "$(rootpath tools/checks/unused_targets.allow)",
+    ],
+    data = [
+        "tools/checks/unused_targets.allow",
+        "tools/checks/unused_targets.sh",
+    ],
+)
+
 sh_test(
     name = "inventory_test",
     size = "small",

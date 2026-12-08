@@ -20,6 +20,7 @@
 //:vulnerabilities_test build-test
 //:duplication_ts_test build-test
 //:python_lint_test build-test
+//:unused_targets_test build-test
 //:inventory_test build-test
 //:neutrality_test build-test
 //:governance_test build-test

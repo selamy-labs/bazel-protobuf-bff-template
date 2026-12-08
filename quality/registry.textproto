@@ -295,6 +295,28 @@ checks {
   witness: "//:duplication_ts_test"
 }
 
+# Bazel target reachability: standard `bazel query` verifying every first-party non-manual rule target in //...
+# and @bff_template_quality//... is reachable from a *_test / test_suite target or a justified entry in
+# tools/checks/unused_targets.allow. Whole-graph context, so pre-push (when Bazel files change) and full.
+checks {
+  id: "unused-targets"
+  shard: "policy"
+  selector {
+    include: "(^|/)(BUILD|BUILD\\.bazel|MODULE\\.bazel|REPO\\.bazel)$"
+    include: "\\.bzl$"
+    include: "^tools/checks/unused_targets\\.(sh|allow)$"
+  }
+  stages: [STAGE_PRE_PUSH, STAGE_FULL]
+  classification: CLASSIFICATION_GUARANTEE
+  kind: KIND_NATIVE
+  timeout_seconds: 300
+  exclusive: true
+  after_bazel: true
+  summary: true
+  command: ["tools/checks/unused_targets.sh", "{bazel_client}", "tools/checks/unused_targets.allow"]
+  witness: "//:unused_targets_test"
+}
+
 checks {
   id: "speckit-provenance"
   shard: "policy"
