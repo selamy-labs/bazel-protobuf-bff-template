@@ -2745,8 +2745,8 @@ func TestApplyScriptValidatorEdgeCases(t *testing.T) {
 	badShaScript := "sha256sum --strict -c -\n" +
 		"grep -Fq \"${_APPROVED_PLAN_SHA256}\" /workspace/plan.tfplan.sha256\n" +
 		"sha256sum -c other.sha256\n"
-	if err := checkApprovalDigestVerification(badShaScript); err == nil {
-		t.Error("expected error for non-strict sha256sum in checkApprovalDigestVerification, got nil")
+	if err := validateApplyScriptTracker(badShaScript, false); err == nil {
+		t.Error("expected error for non-strict sha256sum in validateApplyScriptTracker, got nil")
 	}
 	scriptNoApply := "sha256sum --strict -c -\n" +
 		"grep -Fq \"${_APPROVED_PLAN_SHA256}\" /workspace/plan.tfplan.sha256\n" +

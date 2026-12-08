@@ -58,16 +58,30 @@ export async function waitPortClosed(addr, timeoutMs) {
 function readReadyLine(child, errors, name) {
   return new Promise((resolve, reject) => {
     let buffer = "";
-    const onExit = (code) => reject(new Error(`${name} exited early (${code}): ${errors.text}`));
-    child.once("exit", onExit);
-    child.stdout.on("data", (chunk) => {
+    const cleanup = () => {
+      child.off("exit", onExit);
+      child.off("error", onError);
+      child.stdout.off("data", onData);
+    };
+    const onExit = (code) => {
+      cleanup();
+      reject(new Error(`${name} exited early (${code}): ${errors.text}`));
+    };
+    const onError = (err) => {
+      cleanup();
+      reject(new Error(`${name} failed to start: ${err.message}`));
+    };
+    const onData = (chunk) => {
       buffer += chunk;
       const idx = buffer.indexOf("\n");
       if (idx !== -1) {
-        child.off("exit", onExit);
+        cleanup();
         resolve(JSON.parse(buffer.slice(0, idx)));
       }
-    });
+    };
+    child.once("exit", onExit);
+    child.once("error", onError);
+    child.stdout.on("data", onData);
   });
 }
 
@@ -304,6 +318,14 @@ async function recordMediaOutputs(rawWebmPath, outDir) {
   };
 }
 
+async function cleanupStory63Resources({ context, bff, owner, site, workDir }) {
+  if (context) await context.close().catch(() => {});
+  if (bff) await bff.stop();
+  if (owner) await owner.stop();
+  if (site) await site.close();
+  await rm(workDir, { recursive: true, force: true });
+}
+
 export async function runStory63SaveReopenFlow({
   browser,
   outDir,
@@ -312,33 +334,39 @@ export async function runStory63SaveReopenFlow({
   notesCliBin,
   webDist,
   revision = null,
+  ownerAddr = null,
+  sitePort = 0,
 }) {
   await mkdir(outDir, { recursive: true });
   const workDir = await mkdtemp(path.join(process.env.TEST_TMPDIR ?? os.tmpdir(), "grpc-63-"));
   const stateDir = path.join(workDir, "owner-state");
   const ledgerPath = path.join(workDir, "grpc-requests.jsonl");
-  const ownerAddr = await allocateLoopbackAddr();
-  const site = await serve(webDist, 0, "/");
-  let owner = await startFakeGrpcOwner({
-    binary: grpcOwnerBin,
-    addr: ownerAddr,
-    stateDir,
-    ledgerPath,
-  });
-  let bff = await startGrpcBffDev({
-    binary: bffBin,
-    allowedOrigin: site.origin,
-    grpcEndpoint: owner.endpoint,
-  });
-  site.setBffUrl(bff.bffUrl);
-
-  const context = await browser.newContext({
-    viewport: { width: 1280, height: 720 },
-    recordVideo: { dir: path.join(workDir, "raw-video"), size: { width: 1280, height: 720 } },
-  });
   const title = "Story 63 gRPC round-trip";
   const body = "Saved in Chromium and reopened via CLI across stateful fake Notes gRPC owner.";
+  let site;
+  let owner;
+  let bff;
+  let context;
   try {
+    const resolvedOwnerAddr = ownerAddr ?? (await allocateLoopbackAddr());
+    site = await serve(webDist, sitePort, "/");
+    owner = await startFakeGrpcOwner({
+      binary: grpcOwnerBin,
+      addr: resolvedOwnerAddr,
+      stateDir,
+      ledgerPath,
+    });
+    bff = await startGrpcBffDev({
+      binary: bffBin,
+      allowedOrigin: site.origin,
+      grpcEndpoint: owner.endpoint,
+    });
+    site.setBffUrl(bff.bffUrl);
+
+    context = await browser.newContext({
+      viewport: { width: 1280, height: 720 },
+      recordVideo: { dir: path.join(workDir, "raw-video"), size: { width: 1280, height: 720 } },
+    });
     const page = await context.newPage();
     const video = page.video();
     const noteName = await createBrowserNoteAs(page, site.origin, "ana", title, body);
@@ -347,7 +375,7 @@ export async function runStory63SaveReopenFlow({
     const ac1Cli = verifyCliReadsNote(notesCliBin, bff.bffUrl, "ana", noteName, title, body);
 
     await owner.stop();
-    await waitPortClosed(ownerAddr, 5000);
+    await waitPortClosed(resolvedOwnerAddr, 5000);
     await openBrowserNote(page, noteName);
     await expect(page.getByTestId("failure")).toHaveText("The service is unavailable. Try again.");
     await page.waitForTimeout(450);
@@ -356,7 +384,7 @@ export async function runStory63SaveReopenFlow({
 
     owner = await startFakeGrpcOwner({
       binary: grpcOwnerBin,
-      addr: ownerAddr,
+      addr: resolvedOwnerAddr,
       stateDir,
       ledgerPath,
     });
@@ -424,11 +452,7 @@ export async function runStory63SaveReopenFlow({
     );
     return evidence;
   } finally {
-    await context.close().catch(() => {});
-    await bff.stop();
-    await owner.stop();
-    await site.close();
-    await rm(workDir, { recursive: true, force: true });
+    await cleanupStory63Resources({ context, bff, owner, site, workDir });
   }
 }
 

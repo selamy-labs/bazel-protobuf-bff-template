@@ -94,6 +94,27 @@ echo "measurement: python-lint 1 files; 0 findings; stub"
 exit 0
 STUB
 chmod +x "$tree/tools/checks/python_lint.sh"
+cat >"$tree/tools/checks/cited_paths.sh" <<STUB
+#!/usr/bin/env bash
+printf 'args:%s\n' "\$*" >"$work/cited-paths-call"
+[[ "\$(cat "$work/fail" 2>/dev/null)" == cited-paths ]] && { echo "stub failure: cited-paths"; exit 1; }
+echo "measurement: cited-paths 1 files scanned, 1 live citations verified (0 historical baseline); 0 findings; stub"
+exit 0
+STUB
+chmod +x "$tree/tools/checks/cited_paths.sh"
+summary_stub() {
+  cat >"$1" <<STUB
+#!/usr/bin/env bash
+[[ "\$(cat "$work/fail" 2>/dev/null)" == "$2" ]] && { echo "stub failure: $2"; exit 1; }
+echo "measurement: $3; stub"
+exit 0
+STUB
+  chmod +x "$1"
+}
+summary_stub "$tree/tools/checks/unused_targets.sh" unused-targets "unused-targets 1 roots; 0 unreachable targets"
+summary_stub "$tree/tools/checks/deadcode_go.sh" deadcode-go "deadcode-go 1 files (1 packages across 1 modules); 0 findings"
+summary_stub "$tree/tools/checks/deadcode_ts.sh" deadcode-ts "deadcode-ts 1 files; 0 findings"
+summary_stub "$tree/tools/checks/deadcode_py.sh" deadcode-py "deadcode-py 1 files; 0 findings"
 stub "$tree/tools/policy/lock_fixture.sh" toolchain-fixtures
 stub "$tree/tools/hooks/e2e.sh" hook-e2e
 stub "$tree/tools/speckit/bootstrap.sh" speckit-provenance
@@ -431,6 +452,7 @@ run --shard=no-such-leg || rc=$?
 printf '{"pull_request":{"user":{"login":"selamy-labs-bot"}}}\n' >"$work/pr.json"
 GITHUB_EVENT_NAME=pull_request GITHUB_EVENT_PATH="$work/pr.json" GITHUB_ACTOR=selamy-labs-bot run --shard=policy || fail "policy shard run under pull_request with bot actor failed"
 grep -qF -- "--base $policy_base" "$work/neutrality-call" || fail "neutrality did not receive --base $policy_base"
+grep -qF -- "--base $policy_base" "$work/cited-paths-call" || fail "cited-paths did not receive --base $policy_base"
 grep -qF "event:pull_request" "$work/neutrality-call" || fail "neutrality did not receive GITHUB_EVENT_NAME=pull_request"
 grep -qF "event_path:$work/pr.json" "$work/neutrality-call" || fail "neutrality did not receive GITHUB_EVENT_PATH"
 grep -qF "actor:selamy-labs-bot" "$work/neutrality-call" || fail "neutrality did not receive GITHUB_ACTOR=selamy-labs-bot"

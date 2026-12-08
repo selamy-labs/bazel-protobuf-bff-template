@@ -35,14 +35,17 @@ shards: "policy"
 tools { name: "BASELINE" }
 tools { name: "BUF" version_args: "--version" }
 tools { name: "BUF_CONFIG_FILE" }
+tools { name: "DEADCODE" }
 tools { name: "GOVULNCHECK" }
 # A js_binary launcher, like PRETTIER: run bare it refuses, so the receipt names it by the lock, not by asking.
 tools { name: "JSCPD" }
+tools { name: "KNIP" }
 tools { name: "PREK" version_args: "--version" }
 tools { name: "RELEASE" }
 tools { name: "RUFF" version_args: "--version" }
 tools { name: "UV" version_args: "--version" }
 tools { name: "VALIDATE_PROTO_FILE" }
+tools { name: "VULTURE" }
 tools { name: "YQ" version_args: "--version" }
 
 # Rules from the catalog, each with this repository's leg and paths.
@@ -81,24 +84,24 @@ checks {
   id: "format-proto"
   shard: "policy"
   tool: "BUF"
-  selector { include: "^api/.*\\.proto$" context: "^api/.*\\.proto$" }
+  selector { include: "\\.proto$" context: "\\.proto$" }
   stages: [STAGE_PRE_COMMIT, STAGE_FULL]
   classification: CLASSIFICATION_GUARANTEE
   kind: KIND_NATIVE
   timeout_seconds: 300
-  command: ["{adapter}", "format-proto", "api"]
+  command: ["{adapter}", "format-proto", "{list}"]
   witness: "//api:schema_probes_test"
 }
 checks {
   id: "lint-proto"
   shard: "policy"
   tool: "BUF"
-  selector { include: "^api/.*\\.proto$" context: "^api/.*\\.proto$" }
+  selector { include: "\\.proto$" context: "\\.proto$" }
   stages: [STAGE_PRE_COMMIT, STAGE_FULL]
   classification: CLASSIFICATION_GUARANTEE
   kind: KIND_NATIVE
   timeout_seconds: 300
-  command: ["{adapter}", "lint-proto", "api"]
+  command: ["{adapter}", "lint-proto", "{list}"]
   witness: "//api:schema_probes_test"
 }
 
@@ -122,6 +125,19 @@ checks {
   kind: KIND_NATIVE
   timeout_seconds: 300
   command: ["{adapter}", "proto-breaking", "api", "api/BASELINE"]
+  witness: "//api:schema_probes_test"
+}
+checks {
+  id: "proto-breaking-base"
+  shard: "policy"
+  tool: "BUF"
+  selector { include: "\\.proto$" context: "\\.proto$" }
+  stages: [STAGE_FULL]
+  classification: CLASSIFICATION_GUARANTEE
+  kind: KIND_NATIVE
+  timeout_seconds: 300
+  needs_base: true
+  command: ["{adapter}", "proto-breaking-base", "{base}", "{list}"]
   witness: "//api:schema_probes_test"
 }
 
@@ -296,6 +312,71 @@ checks {
 }
 
 checks {
+  id: "unused-targets"
+  shard: "policy"
+  stages: [STAGE_FULL]
+  classification: CLASSIFICATION_GUARANTEE
+  kind: KIND_NATIVE
+  timeout_seconds: 300
+  after_bazel: true
+  exclusive: true
+  summary: true
+  command: ["tools/checks/unused_targets.sh", "{bazel_client}"]
+  witness: "//:unused_targets_test"
+}
+
+checks {
+  id: "deadcode-go"
+  shard: "policy"
+  tool: "DEADCODE"
+  selector {
+    include: "\\.go$"
+    context: ["^go\\.mod$", "^go\\.sum$", "^quality/go\\.mod$", "^quality/go\\.sum$"]
+  }
+  stages: [STAGE_FULL]
+  classification: CLASSIFICATION_GUARANTEE
+  kind: KIND_NATIVE
+  timeout_seconds: 300
+  after_bazel: true
+  exclusive: true
+  needs_network: true
+  summary: true
+  command: ["tools/checks/deadcode_go.sh", "{bazel_client}", "{isolation}", "{DEADCODE}", "{GO}", "{root}", "{list}", "//api:notes_go_gen //api:notes_connect_go_gen @bff_template_quality//proto:registry_go_gen"]
+  witness: "//:deadcode_go_test"
+}
+
+checks {
+  id: "deadcode-ts"
+  shard: "policy"
+  tool: "KNIP"
+  selector {
+    include: "\\.(ts|tsx|mjs)$"
+    context: ["^knip\\.json$", "^package\\.json$", "^tsconfig\\.json$", "^tools/checks/deadcode_ts\\.allow$"]
+  }
+  stages: [STAGE_FULL]
+  classification: CLASSIFICATION_GUARANTEE
+  kind: KIND_NATIVE
+  timeout_seconds: 300
+  summary: true
+  command: ["tools/checks/deadcode_ts.sh", "{KNIP}", "{YQ}", "{root}", "knip.json", "tools/checks/deadcode_ts.allow", "{list}"]
+  witness: "//:deadcode_ts_test"
+}
+
+checks {
+  id: "deadcode-py"
+  shard: "policy"
+  tool: "VULTURE"
+  selector { include: "\\.py$" }
+  stages: [STAGE_FULL]
+  classification: CLASSIFICATION_GUARANTEE
+  kind: KIND_NATIVE
+  timeout_seconds: 120
+  summary: true
+  command: ["tools/checks/deadcode_py.sh", "{VULTURE}", "{root}", "none", "{list}"]
+  witness: "//:deadcode_py_test"
+}
+
+checks {
   id: "speckit-provenance"
   shard: "policy"
   tool: "UV"
@@ -307,4 +388,18 @@ checks {
   needs_network: true
   command: ["tools/speckit/bootstrap.sh", "verify"]
   witness: "//:speckit_scaffold_test"
+}
+
+checks {
+  id: "cited-paths"
+  shard: "policy"
+  stages: [STAGE_FULL]
+  classification: CLASSIFICATION_GUARANTEE
+  kind: KIND_NATIVE
+  timeout_seconds: 120
+  allow_empty: true
+  needs_base: true
+  summary: true
+  command: ["tools/checks/cited_paths.sh", "{root}", "tools/checks/cited_paths_baseline.tsv", "--base", "{base}"]
+  witness: "//:cited_paths_test"
 }

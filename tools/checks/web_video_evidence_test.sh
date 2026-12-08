@@ -313,5 +313,9 @@ rm "$work/producer-call"
 STUB_EXIT=0 STUB_ARGS_LOG="$work/pr-args" PRODUCER_CALL="$work/producer-call" \
   GITHUB_EVENT_NAME=push "$repo/tools/checks/web_video_evidence.sh" --out "$work/pr-out" --allow-dirty >/dev/null
 [[ ! -e "$work/producer-call" ]] || { echo "FAIL non-PR invoked producer" >&2; exit 1; }
+STUB_EXIT=0 STUB_ARGS_LOG="$work/pr-cmp-args" PRODUCER_CALL="$work/producer-call" \
+  GITHUB_EVENT_NAME=pull_request "$repo/tools/checks/web_video_evidence.sh" \
+    --out "$work/pr-cmp-out" --mode before-after --before-revision "$base_rev" --allow-dirty >/dev/null
+[[ ! -e "$work/producer-call" ]] || { echo "FAIL before-after PR invoked representative-smoke story producer" >&2; exit 1; }
 
 echo "ok   web_video_evidence_script_test"

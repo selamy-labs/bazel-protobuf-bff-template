@@ -156,10 +156,12 @@ sh_test(
         "$(rootpath %s)" % SCHEMA,
         "$(rootpath testdata/breaking/probes.tsv)",
         "$(rootpath @bff_template_quality//adapters:native.sh)",
+        "REGISTRY_PROTO=$(rootpath @bff_template_quality//proto:registry.proto)",
     ] + ["%s=$(rootpath %s)" % (name, label) for name, label in sorted(SCHEMA_TOOLS.items())],
     data = sorted(SCHEMA_TOOLS.values()) + [
         SCHEMA,
         "testdata/breaking/probes.tsv",
         "@bff_template_quality//adapters:native.sh",
+        "@bff_template_quality//proto:registry.proto",
     ],
 )

@@ -1,9 +1,33 @@
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//tools/hooks:tools.bzl", "QUALITY_TOOLS")
 
-alias(
+sh_binary(
     name = "install",
-    actual = "@bff_template_quality//hooks:install",
+    srcs = ["install.sh"],
+    args = [
+        "$(rootpath @bff_template_quality//hooks:install.sh)",
+        "$(rootpath @bff_template_quality//tools:prek)",
+    ],
+    data = [
+        "//:prettier",
+        "@bff_template_quality//checks/complexity:complexity_bin",
+        "@bff_template_quality//checks/suppression:suppression-ban",
+        "@bff_template_quality//hooks:guard.sh",
+        "@bff_template_quality//hooks:install.sh",
+        "@bff_template_quality//proto:buf.yaml",
+        "@bff_template_quality//tools:actionlint",
+        "@bff_template_quality//tools:buf",
+        "@bff_template_quality//tools:buildifier",
+        "@bff_template_quality//tools:gitleaks",
+        "@bff_template_quality//tools:prek",
+        "@bff_template_quality//tools:ruff",
+        "@bff_template_quality//tools:shellcheck",
+        "@bff_template_quality//tools:typos",
+        "@bff_template_quality//tools:zizmor",
+        "@go_sdk//:bin/gofmt",
+        "@protovalidate_proto//file",
+    ],
 )
 
 sh_test(
@@ -16,13 +40,25 @@ sh_test(
     ] + ["%s=$(rootpath %s)" % (name, label) for name, label in sorted(QUALITY_TOOLS.items())],
     data = sorted(QUALITY_TOOLS.values()) + [
         "fixture_bazel.sh",
+        "install.sh",
+        "run-pinned.sh",
         "stage.sh",
+        "//:.bazelrc",
         "//:.gitleaks.toml",
+        "//:.prek-version",
+        "//:MODULE.bazel",
         "//:_typos.toml",
         "//:docs/quality/hooks.md",
+        "//:package.json",
         "//:prek.toml",
         "//:quality",
+        "//:ruff.toml",
+        "//:tools/policy/bazelrc.allow",
+        "//:tools/policy/bazelrc_policy.sh",
+        "//:tools/policy/config_policy.sh",
+        "//:tools/policy/workspace_policy.sh",
         "@bff_template_quality//:complexity_budgets.json",
+        "@bff_template_quality//:multitool.lock.json",
         "@bff_template_quality//:mutation_equivalents.json",
         "@bff_template_quality//:mutation_floors.json",
         "@bff_template_quality//:registry.textproto",

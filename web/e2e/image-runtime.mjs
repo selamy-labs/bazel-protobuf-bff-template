@@ -24,7 +24,7 @@ import {
 } from "./runtime-contract.mjs";
 
 const execute = promisify(execFile);
-export async function freePort() {
+async function freePort() {
   const server = createServer();
   await new Promise((resolve, reject) => {
     server.once("error", reject);

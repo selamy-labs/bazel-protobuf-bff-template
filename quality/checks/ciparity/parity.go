@@ -35,6 +35,8 @@ type Policy struct {
 	JobSteps map[string][]string `json:"job_steps"`
 	// RequiredJobs must exist (besides the gate).
 	RequiredJobs []string `json:"required_jobs"`
+	// AuxJobs are extra allowlisted jobs (e.g. fast lint) alongside the registry's legs.
+	AuxJobs []string `json:"aux_jobs"`
 	// Gate is the aggregate job's name.
 	Gate string `json:"gate"`
 	// Kind is "verify" (the default: the jobs are the registry's legs and a gate aggregates them) or "publish"
@@ -129,8 +131,8 @@ func (v *validator) workflow(wf map[string]any) {
 	v.verifyJobs(jobs)
 }
 
-// verifyJobs validates a verify workflow: the jobs are the registry's legs, each runs its verifier once, and the
-// gate aggregates every leg.
+// verifyJobs validates a verify workflow: the jobs are the registry's legs plus any declared
+// auxiliary jobs, each runs its verifier once, and the gate aggregates all of them.
 func (v *validator) verifyJobs(jobs map[string]any) {
 	gate, ok := jobs[v.p.Gate].(map[string]any)
 	if !ok {
@@ -144,12 +146,32 @@ func (v *validator) verifyJobs(jobs map[string]any) {
 	if !sameSet(v.p.RequiredJobs, v.legs) {
 		v.fail("policy: required jobs %v are not the registry's legs %v", v.p.RequiredJobs, v.legs)
 	}
-	for _, rule := range v.p.Runs {
-		if want, ok := rule.Env["EXPECTED_LEGS"]; ok && want != strconv.Itoa(len(v.legs)) {
-			v.fail("policy: the gate expects %s results, and the registry has %d legs", want, len(v.legs))
+	v.checkExpectedLegs(len(v.legs) + len(v.p.AuxJobs))
+	others, gateTargets := v.validateNonGateJobs(jobs)
+	if !sameSet(others, v.legs) {
+		v.fail("workflow: jobs %v are not the registry's legs %v", others, v.legs)
+	}
+	for _, name := range v.p.AuxJobs {
+		if _, ok := jobs[name]; !ok {
+			v.fail("workflow: auxiliary job %q is missing", name)
 		}
 	}
-	var others []string
+	if gate != nil {
+		v.gateNeeds(gate, gateTargets)
+	}
+}
+
+func (v *validator) checkExpectedLegs(expected int) {
+	for _, rule := range v.p.Runs {
+		if want, ok := rule.Env["EXPECTED_LEGS"]; ok && want != strconv.Itoa(expected) {
+			v.fail("policy: the gate expects %s results, and the registry has %d legs", want, expected)
+		}
+	}
+}
+
+func (v *validator) validateNonGateJobs(jobs map[string]any) ([]string, []string) {
+	aux := set(v.p.AuxJobs...)
+	var others, gateTargets []string
 	for name, raw := range jobs {
 		job, ok := raw.(map[string]any)
 		if !ok {
@@ -157,16 +179,14 @@ func (v *validator) verifyJobs(jobs map[string]any) {
 			continue
 		}
 		if name != v.p.Gate {
-			others = append(others, name)
+			gateTargets = append(gateTargets, name)
+			if !aux[name] {
+				others = append(others, name)
+			}
 		}
 		v.job(name, job, name == v.p.Gate)
 	}
-	if !sameSet(others, v.legs) {
-		v.fail("workflow: jobs %v are not the registry's legs %v", others, v.legs)
-	}
-	if gate != nil {
-		v.gateNeeds(gate, others)
-	}
+	return others, gateTargets
 }
 
 // publishJobs validates a publishing workflow: exactly the declared jobs, each with its exact needs and its

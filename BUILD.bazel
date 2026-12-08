@@ -2,10 +2,12 @@ load("@aspect_rules_ts//ts:defs.bzl", "ts_config")
 load("@bff_template_quality//:defs.bzl", "quality_binary")
 load("@npm//:defs.bzl", "npm_link_all_packages")
 load("@npm//:jscpd/package_json.bzl", jscpd_bin = "bin")
+load("@npm//:knip/package_json.bzl", knip_bin = "bin")
 load("@npm//:prettier/package_json.bzl", prettier_bin = "bin")
 load("@rules_python//python:defs.bzl", "py_test")
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//:tools/checks/unused_targets.bzl", "unused_targets_witness")
 load("//tools/hooks:tools.bzl", "QUALITY_TOOLS")
 
 exports_files(
@@ -28,10 +30,19 @@ exports_files(
 
 exports_files(
     [
+        ".bazelrc",
         ".gitleaks.toml",
+        ".prek-version",
+        "MODULE.bazel",
         "_typos.toml",
         "docs/quality/hooks.md",
+        "package.json",
         "prek.toml",
+        "ruff.toml",
+        "tools/policy/bazelrc.allow",
+        "tools/policy/bazelrc_policy.sh",
+        "tools/policy/config_policy.sh",
+        "tools/policy/workspace_policy.sh",
     ],
     visibility = ["//tools/hooks:__pkg__"],
 )
@@ -47,6 +58,12 @@ prettier_bin.prettier_binary(
 # platform, pinned by pnpm-lock.yaml.
 jscpd_bin.jscpd_binary(
     name = "jscpd",
+    visibility = ["//tools/hooks:__pkg__"],
+)
+
+# The TypeScript/JavaScript dead-code analyzer (spec 011 FR-007), pinned by pnpm-lock.yaml.
+knip_bin.knip_binary(
+    name = "knip",
     visibility = ["//tools/hooks:__pkg__"],
 )
 
@@ -258,6 +275,56 @@ sh_test(
         "tools/checks/duplication_ts.sh",
         ":jscpd",
         "@bff_template_quality//tools:yq",
+    ],
+)
+
+unused_targets_witness(name = "unused_targets_test")
+
+sh_test(
+    name = "deadcode_go_test",
+    size = "small",
+    srcs = ["tools/checks/deadcode_go_test.sh"],
+    args = [
+        "$(rootpath tools/checks/deadcode_go.sh)",
+        "$(rootpath @bff_template_quality//tools:deadcode)",
+        "$(rootpath @go_sdk//:bin/go)",
+    ],
+    data = [
+        "tools/checks/deadcode_go.sh",
+        "@bff_template_quality//tools:deadcode",
+        "@go_sdk//:bin/go",
+    ],
+)
+
+sh_test(
+    name = "deadcode_ts_test",
+    size = "small",
+    srcs = ["tools/checks/deadcode_ts_test.sh"],
+    args = [
+        "$(rootpath tools/checks/deadcode_ts.sh)",
+        "$(rootpath :knip)",
+        "$(rootpath @bff_template_quality//tools:yq)",
+        "$(rootpath knip.json)",
+    ],
+    data = [
+        "knip.json",
+        "tools/checks/deadcode_ts.sh",
+        ":knip",
+        "@bff_template_quality//tools:yq",
+    ],
+)
+
+sh_test(
+    name = "deadcode_py_test",
+    size = "small",
+    srcs = ["tools/checks/deadcode_py_test.sh"],
+    args = [
+        "$(rootpath tools/checks/deadcode_py.sh)",
+        "$(rootpath //python:vulture)",
+    ],
+    data = [
+        "tools/checks/deadcode_py.sh",
+        "//python:vulture",
     ],
 )
 
@@ -474,4 +541,15 @@ py_test(
     ],
     env = {"FFMPEG": "$(rootpath @playwright_ffmpeg//:ffmpeg-linux)"},
     main = "tools/ci/tests/test_story_evidence.py",
+)
+
+py_test(
+    name = "cited_paths_test",
+    size = "small",
+    srcs = ["tools/checks/cited_paths_test.py"],
+    data = [
+        "tools/checks/cited_paths.py",
+        "tools/checks/cited_paths.sh",
+    ],
+    main = "tools/checks/cited_paths_test.py",
 )

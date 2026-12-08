@@ -20,7 +20,10 @@ go_test(
     embed = [":proto"],
 )
 
-exports_files(["registry.proto"])
+exports_files(
+    ["registry.proto"],
+    visibility = ["//visibility:public"],
+)
 
 buf_generate(
     name = "registry_go_gen",
