@@ -6,15 +6,23 @@ package template.quality.v1;
 
 option go_package = "github.com/selamy-labs/bazel-protobuf-bff-template/quality/proto/registrypb";
 
+// The lifecycle stage at which a check runs.
 enum Stage {
+  // Unspecified stage; rejected by registry validation.
   STAGE_UNSPECIFIED = 0;
+  // Runs against staged content before a commit is recorded.
   STAGE_PRE_COMMIT = 1;
+  // Runs against a commit message before a commit is recorded.
   STAGE_COMMIT_MSG = 2;
+  // Runs against pushed commits before they reach a remote.
   STAGE_PRE_PUSH = 3;
+  // Runs the complete repository policy locally and in CI.
   STAGE_FULL = 4;
 }
 
+// Whether a check failure blocks acceptance or is advisory only.
 enum Classification {
+  // Unspecified classification; rejected by registry validation.
   CLASSIFICATION_UNSPECIFIED = 0;
   // A failure blocks.
   CLASSIFICATION_GUARANTEE = 1;
@@ -22,7 +30,9 @@ enum Classification {
   CLASSIFICATION_SIGNAL = 2;
 }
 
+// How the runner executes a check.
 enum Kind {
+  // Unspecified kind; rejected by registry validation.
   KIND_UNSPECIFIED = 0;
   // Composed into the stage's single Bazel invocation.
   KIND_BAZEL = 1;
@@ -30,15 +40,21 @@ enum Kind {
   KIND_NATIVE = 2;
 }
 
+// Whether a numeric threshold defines a lower or upper bound.
 enum Direction {
+  // Unspecified direction; rejected when a threshold is present.
   DIRECTION_UNSPECIFIED = 0;
+  // The measured value must be at least the threshold.
   DIRECTION_MIN = 1;
+  // The measured value must be at most the threshold.
   DIRECTION_MAX = 2;
 }
 
 // A typed limit. A SIGNAL cannot carry one, because it could not fail.
 message Threshold {
+  // Whether value is a minimum or maximum bound.
   Direction direction = 1;
+  // The finite numeric limit enforced in the given direction.
   double value = 2;
 }
 
@@ -56,15 +72,21 @@ message Selector {
   repeated string context = 5;
 }
 
+// One quality check defined by the catalog or a host registry.
 message Check {
   // Stable and kebab-case. Never reused for a different rule.
   string id = 1;
   // The Tool that does the work. Empty for a repository script or a Bazel target.
   string tool = 2;
+  // Which repository paths select this check as input.
   Selector selector = 3;
+  // Lifecycle stages at which this check runs; must include STAGE_FULL.
   repeated Stage stages = 4;
+  // Whether failures block acceptance (GUARANTEE) or only report (SIGNAL).
   Classification classification = 5;
+  // Execution mode: Bazel target batch or native command.
   Kind kind = 6;
+  // Maximum wall-clock seconds allowed for this check before termination.
   uint32 timeout_seconds = 7;
   // Zero inputs at `full` is not an error for this check.
   bool allow_empty = 8;
@@ -79,6 +101,7 @@ message Check {
   bool exclusive = 12;
   // Where the defect and corrected cases live: a required test target or a fixture check id.
   string witness = 13;
+  // Optional numeric bound for a GUARANTEE check.
   Threshold threshold = 14;
   // Skipped with --offline, because it needs the network. A skipped run cannot be PASSED.
   bool needs_network = 15;
@@ -120,6 +143,7 @@ message RuleBinding {
 
 // A pinned tool, as the root target passes it in NAME=path form.
 message Tool {
+  // Uppercase tool identifier substituted as {NAME} in check commands.
   string name = 1;
   // Prints the version recorded in a receipt. Empty for a data file.
   repeated string version_args = 2;
@@ -132,10 +156,13 @@ message Registry {
   string version = 1;
   // RE2 patterns: a pushed change to one of these paths escalates pre-push to full.
   repeated string escalate = 2;
-  // Manifests of vendored files and enrolled fixtures, as `<sha256>  <path>` lines.
+  // Manifest of vendored files, as `<sha256>  <path>` lines.
   string vendored_manifest = 3;
+  // Manifest of enrolled defect fixtures, as `<sha256>  <path>` lines.
   string fixture_manifest = 4;
+  // Pinned tools declared by this catalog or host registry.
   repeated Tool tools = 5;
+  // Quality checks defined directly by this catalog or host registry.
   repeated Check checks = 6;
   // The legs that partition full. Empty means the policy is not split.
   repeated string shards = 7;

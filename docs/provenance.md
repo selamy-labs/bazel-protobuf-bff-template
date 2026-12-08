@@ -191,6 +191,7 @@ project's own package metadata. Transitive npm packages are enumerated in the ge
 | Prettier                                                         | `prettier`                                                                                                                                                                              | 3.9.10                                                        | MIT                                                                                                                                                                                                    | tools                                                      | same                                                                   |
 | fast-check                                                       | `fast-check`                                                                                                                                                                            | 4.10.2                                                        | MIT, read from the fetched package (`pure-rand` 8.4.2, MIT, beneath it)                                                                                                                                | tools, test-time only (`web/client` property tests)        | `package.json`, `pnpm-lock.yaml`                                       |
 | jscpd                                                            | `jscpd`                                                                                                                                                                                 | 5.4.2                                                         | MIT, read from the fetched package; its eight platform packages MIT, `jscpd-linux-x64-gnu` read from the fetched package, the seven others from the registry metadata since only this platform fetches | tools (`duplication-ts` at full)                           | `package.json`, `pnpm-lock.yaml`                                       |
+| knip                                                             | `knip`                                                                                                                                                                                  | 6.48.0                                                        | ISC, read from the fetched package; `oxc-parser`/`oxc-resolver` Linux x64 bindings MIT from fetched packages, non-fetched platform packages MIT from registry metadata; `tslib` 0BSD from registry metadata | tools (`deadcode-ts` at full)                              | `package.json`, `pnpm-lock.yaml`                                       |
 
 ## Transitive npm packages (generated)
 
@@ -205,6 +206,9 @@ Every package in `pnpm-lock.yaml`, with the license field of its fetched `packag
 | @cacheable/utils                      | `@cacheable/utils`                      | 2.5.0   | MIT                                                   | `pnpm-lock.yaml` |
 | @connectrpc/connect-web               | `@connectrpc/connect-web`               | 2.2.0   | Apache-2.0                                            | `pnpm-lock.yaml` |
 | @connectrpc/connect                   | `@connectrpc/connect`                   | 2.2.0   | Apache-2.0                                            | `pnpm-lock.yaml` |
+| @emnapi/core                          | `@emnapi/core`                          | 1.11.2  | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @emnapi/runtime                       | `@emnapi/runtime`                       | 1.11.2  | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @emnapi/wasi-threads                  | `@emnapi/wasi-threads`                  | 1.2.2   | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
 | @eslint-community/eslint-utils        | `@eslint-community/eslint-utils`        | 4.10.1  | MIT                                                   | `pnpm-lock.yaml` |
 | @eslint-community/regexpp             | `@eslint-community/regexpp`             | 4.12.2  | MIT                                                   | `pnpm-lock.yaml` |
 | @eslint/config-array                  | `@eslint/config-array`                  | 0.23.5  | Apache-2.0                                            | `pnpm-lock.yaml` |
@@ -219,7 +223,47 @@ Every package in `pnpm-lock.yaml`, with the license field of its fetched `packag
 | @humanwhocodes/retry                  | `@humanwhocodes/retry`                  | 0.4.3   | Apache-2.0                                            | `pnpm-lock.yaml` |
 | @keyv/bigmap                          | `@keyv/bigmap`                          | 1.3.1   | MIT                                                   | `pnpm-lock.yaml` |
 | @keyv/serialize                       | `@keyv/serialize`                       | 1.1.1   | MIT                                                   | `pnpm-lock.yaml` |
+| @napi-rs/wasm-runtime                 | `@napi-rs/wasm-runtime`                 | 1.2.7   | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @oxc-parser/binding-android-arm-eabi  | `@oxc-parser/binding-android-arm-eabi`  | 0.156.0 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @oxc-parser/binding-android-arm64     | `@oxc-parser/binding-android-arm64`     | 0.156.0 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @oxc-parser/binding-darwin-arm64      | `@oxc-parser/binding-darwin-arm64`      | 0.156.0 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @oxc-parser/binding-darwin-x64        | `@oxc-parser/binding-darwin-x64`        | 0.156.0 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @oxc-parser/binding-freebsd-x64       | `@oxc-parser/binding-freebsd-x64`       | 0.156.0 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @oxc-parser/binding-linux-arm-gnueabihf | `@oxc-parser/binding-linux-arm-gnueabihf` | 0.156.0 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @oxc-parser/binding-linux-arm-musleabihf | `@oxc-parser/binding-linux-arm-musleabihf` | 0.156.0 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @oxc-parser/binding-linux-arm64-gnu   | `@oxc-parser/binding-linux-arm64-gnu`   | 0.156.0 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @oxc-parser/binding-linux-arm64-musl  | `@oxc-parser/binding-linux-arm64-musl`  | 0.156.0 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @oxc-parser/binding-linux-ppc64-gnu   | `@oxc-parser/binding-linux-ppc64-gnu`   | 0.156.0 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @oxc-parser/binding-linux-riscv64-gnu | `@oxc-parser/binding-linux-riscv64-gnu` | 0.156.0 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @oxc-parser/binding-linux-riscv64-musl | `@oxc-parser/binding-linux-riscv64-musl` | 0.156.0 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @oxc-parser/binding-linux-s390x-gnu   | `@oxc-parser/binding-linux-s390x-gnu`   | 0.156.0 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @oxc-parser/binding-linux-x64-gnu     | `@oxc-parser/binding-linux-x64-gnu`     | 0.156.0 | MIT                                                   | `pnpm-lock.yaml` |
+| @oxc-parser/binding-linux-x64-musl    | `@oxc-parser/binding-linux-x64-musl`    | 0.156.0 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @oxc-parser/binding-openharmony-arm64 | `@oxc-parser/binding-openharmony-arm64` | 0.156.0 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @oxc-parser/binding-win32-arm64-msvc  | `@oxc-parser/binding-win32-arm64-msvc`  | 0.156.0 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @oxc-parser/binding-win32-ia32-msvc   | `@oxc-parser/binding-win32-ia32-msvc`   | 0.156.0 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @oxc-parser/binding-win32-x64-msvc    | `@oxc-parser/binding-win32-x64-msvc`    | 0.156.0 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
 | @oxc-project/types                    | `@oxc-project/types`                    | 0.154.0 | MIT                                                   | `pnpm-lock.yaml` |
+| @oxc-project/types                    | `@oxc-project/types`                    | 0.156.0 | MIT                                                   | `pnpm-lock.yaml` |
+| @oxc-resolver/binding-android-arm-eabi | `@oxc-resolver/binding-android-arm-eabi` | 11.24.2 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @oxc-resolver/binding-android-arm64   | `@oxc-resolver/binding-android-arm64`   | 11.24.2 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @oxc-resolver/binding-darwin-arm64    | `@oxc-resolver/binding-darwin-arm64`    | 11.24.2 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @oxc-resolver/binding-darwin-x64      | `@oxc-resolver/binding-darwin-x64`      | 11.24.2 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @oxc-resolver/binding-freebsd-x64     | `@oxc-resolver/binding-freebsd-x64`     | 11.24.2 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @oxc-resolver/binding-linux-arm-gnueabihf | `@oxc-resolver/binding-linux-arm-gnueabihf` | 11.24.2 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @oxc-resolver/binding-linux-arm-musleabihf | `@oxc-resolver/binding-linux-arm-musleabihf` | 11.24.2 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @oxc-resolver/binding-linux-arm64-gnu | `@oxc-resolver/binding-linux-arm64-gnu` | 11.24.2 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @oxc-resolver/binding-linux-arm64-musl | `@oxc-resolver/binding-linux-arm64-musl` | 11.24.2 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @oxc-resolver/binding-linux-ppc64-gnu | `@oxc-resolver/binding-linux-ppc64-gnu` | 11.24.2 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @oxc-resolver/binding-linux-riscv64-gnu | `@oxc-resolver/binding-linux-riscv64-gnu` | 11.24.2 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @oxc-resolver/binding-linux-riscv64-musl | `@oxc-resolver/binding-linux-riscv64-musl` | 11.24.2 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @oxc-resolver/binding-linux-s390x-gnu | `@oxc-resolver/binding-linux-s390x-gnu` | 11.24.2 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @oxc-resolver/binding-linux-x64-gnu   | `@oxc-resolver/binding-linux-x64-gnu`   | 11.24.2 | MIT                                                   | `pnpm-lock.yaml` |
+| @oxc-resolver/binding-linux-x64-musl  | `@oxc-resolver/binding-linux-x64-musl`  | 11.24.2 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @oxc-resolver/binding-openharmony-arm64 | `@oxc-resolver/binding-openharmony-arm64` | 11.24.2 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @oxc-resolver/binding-wasm32-wasi     | `@oxc-resolver/binding-wasm32-wasi`     | 11.24.2 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @oxc-resolver/binding-win32-arm64-msvc | `@oxc-resolver/binding-win32-arm64-msvc` | 11.24.2 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
+| @oxc-resolver/binding-win32-x64-msvc  | `@oxc-resolver/binding-win32-x64-msvc`  | 11.24.2 | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
 | @playwright/test                      | `@playwright/test`                      | 1.64.1  | Apache-2.0                                            | `pnpm-lock.yaml` |
 | @rolldown/binding-android-arm-eabi    | `@rolldown/binding-android-arm-eabi`    | 1.2.14  | MIT                                                   | `pnpm-lock.yaml` |
 | @rolldown/binding-android-arm64       | `@rolldown/binding-android-arm64`       | 1.2.14  | MIT                                                   | `pnpm-lock.yaml` |
@@ -243,6 +287,7 @@ Every package in `pnpm-lock.yaml`, with the license field of its fetched `packag
 | @types/node                           | `@types/node`                           | 24.19.2 | MIT                                                   | `pnpm-lock.yaml` |
 | @types/react-dom                      | `@types/react-dom`                      | 19.3.0  | MIT                                                   | `pnpm-lock.yaml` |
 | @types/react                          | `@types/react`                          | 19.3.0  | MIT                                                   | `pnpm-lock.yaml` |
+| @tybys/wasm-util                      | `@tybys/wasm-util`                      | 0.10.5  | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
 | @typescript-eslint/eslint-plugin      | `@typescript-eslint/eslint-plugin`      | 8.71.2  | MIT                                                   | `pnpm-lock.yaml` |
 | @typescript-eslint/parser             | `@typescript-eslint/parser`             | 8.71.2  | MIT                                                   | `pnpm-lock.yaml` |
 | @typescript-eslint/project-service    | `@typescript-eslint/project-service`    | 8.71.2  | MIT                                                   | `pnpm-lock.yaml` |
@@ -279,12 +324,15 @@ Every package in `pnpm-lock.yaml`, with the license field of its fetched `packag
 | fast-deep-equal                       | `fast-deep-equal`                       | 3.1.3   | MIT                                                   | `pnpm-lock.yaml` |
 | fast-json-stable-stringify            | `fast-json-stable-stringify`            | 2.1.0   | MIT                                                   | `pnpm-lock.yaml` |
 | fast-levenshtein                      | `fast-levenshtein`                      | 2.0.6   | MIT                                                   | `pnpm-lock.yaml` |
+| fd-package-json                       | `fd-package-json`                       | 2.0.0   | MIT                                                   | `pnpm-lock.yaml` |
 | fdir                                  | `fdir`                                  | 6.5.0   | MIT                                                   | `pnpm-lock.yaml` |
 | file-entry-cache                      | `file-entry-cache`                      | 11.1.5  | MIT                                                   | `pnpm-lock.yaml` |
 | find-up                               | `find-up`                               | 5.0.0   | MIT                                                   | `pnpm-lock.yaml` |
 | flat-cache                            | `flat-cache`                            | 6.1.23  | MIT                                                   | `pnpm-lock.yaml` |
 | flatted                               | `flatted`                               | 3.4.4   | ISC                                                   | `pnpm-lock.yaml` |
+| formatly                              | `formatly`                              | 0.11.4  | MIT                                                   | `pnpm-lock.yaml` |
 | fsevents                              | `fsevents`                              | 2.3.3   | MIT                                                   | `pnpm-lock.yaml` |
+| get-tsconfig                          | `get-tsconfig`                          | 4.14.3  | MIT                                                   | `pnpm-lock.yaml` |
 | glob-parent                           | `glob-parent`                           | 6.0.2   | ISC                                                   | `pnpm-lock.yaml` |
 | hashery                               | `hashery`                               | 1.5.1   | MIT                                                   | `pnpm-lock.yaml` |
 | hookified                             | `hookified`                             | 1.15.1  | MIT                                                   | `pnpm-lock.yaml` |
@@ -295,6 +343,7 @@ Every package in `pnpm-lock.yaml`, with the license field of its fetched `packag
 | is-extglob                            | `is-extglob`                            | 2.1.1   | MIT                                                   | `pnpm-lock.yaml` |
 | is-glob                               | `is-glob`                               | 4.0.3   | MIT                                                   | `pnpm-lock.yaml` |
 | isexe                                 | `isexe`                                 | 2.0.0   | ISC                                                   | `pnpm-lock.yaml` |
+| jiti                                  | `jiti`                                  | 2.7.0   | MIT                                                   | `pnpm-lock.yaml` |
 | jscpd                                 | `jscpd`                                 | 5.4.2   | MIT                                                   | `pnpm-lock.yaml` |
 | jscpd-darwin-arm64                    | `jscpd-darwin-arm64`                    | 5.4.2   | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
 | jscpd-darwin-x64                      | `jscpd-darwin-x64`                      | 5.4.2   | MIT (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
@@ -307,6 +356,7 @@ Every package in `pnpm-lock.yaml`, with the license field of its fetched `packag
 | json-schema-traverse                  | `json-schema-traverse`                  | 0.4.1   | MIT                                                   | `pnpm-lock.yaml` |
 | json-stable-stringify-without-jsonify | `json-stable-stringify-without-jsonify` | 1.0.1   | MIT                                                   | `pnpm-lock.yaml` |
 | keyv                                  | `keyv`                                  | 5.6.0   | MIT                                                   | `pnpm-lock.yaml` |
+| knip                                  | `knip`                                  | 6.48.0  | ISC                                                   | `pnpm-lock.yaml` |
 | levn                                  | `levn`                                  | 0.4.1   | MIT                                                   | `pnpm-lock.yaml` |
 | lightningcss-android-arm64            | `lightningcss-android-arm64`            | 1.33.0  | MPL-2.0                                               | `pnpm-lock.yaml` |
 | lightningcss-darwin-arm64             | `lightningcss-darwin-arm64`             | 1.33.0  | MPL-2.0                                               | `pnpm-lock.yaml` |
@@ -326,8 +376,11 @@ Every package in `pnpm-lock.yaml`, with the license field of its fetched `packag
 | nanoid                                | `nanoid`                                | 3.3.20  | MIT                                                   | `pnpm-lock.yaml` |
 | natural-compare                       | `natural-compare`                       | 1.4.0   | MIT                                                   | `pnpm-lock.yaml` |
 | optionator                            | `optionator`                            | 0.9.4   | MIT                                                   | `pnpm-lock.yaml` |
+| oxc-parser                            | `oxc-parser`                            | 0.156.0 | MIT                                                   | `pnpm-lock.yaml` |
+| oxc-resolver                          | `oxc-resolver`                          | 11.24.2 | MIT                                                   | `pnpm-lock.yaml` |
 | p-limit                               | `p-limit`                               | 3.1.0   | MIT                                                   | `pnpm-lock.yaml` |
 | p-locate                              | `p-locate`                              | 5.0.0   | MIT                                                   | `pnpm-lock.yaml` |
+| package-manager-detector              | `package-manager-detector`              | 1.9.0   | MIT                                                   | `pnpm-lock.yaml` |
 | path-exists                           | `path-exists`                           | 4.0.0   | MIT                                                   | `pnpm-lock.yaml` |
 | path-key                              | `path-key`                              | 3.1.1   | MIT                                                   | `pnpm-lock.yaml` |
 | picocolors                            | `picocolors`                            | 1.1.1   | ISC                                                   | `pnpm-lock.yaml` |
@@ -342,23 +395,30 @@ Every package in `pnpm-lock.yaml`, with the license field of its fetched `packag
 | qified                                | `qified`                                | 0.10.1  | MIT                                                   | `pnpm-lock.yaml` |
 | react-dom                             | `react-dom`                             | 19.3.1  | MIT                                                   | `pnpm-lock.yaml` |
 | react                                 | `react`                                 | 19.3.1  | MIT                                                   | `pnpm-lock.yaml` |
+| resolve-pkg-maps                      | `resolve-pkg-maps`                      | 1.0.0   | MIT                                                   | `pnpm-lock.yaml` |
 | rolldown                              | `rolldown`                              | 1.2.14  | MIT                                                   | `pnpm-lock.yaml` |
 | scheduler                             | `scheduler`                             | 0.28.0  | MIT                                                   | `pnpm-lock.yaml` |
 | semver                                | `semver`                                | 7.8.5   | ISC                                                   | `pnpm-lock.yaml` |
 | shebang-command                       | `shebang-command`                       | 2.0.0   | MIT                                                   | `pnpm-lock.yaml` |
 | shebang-regex                         | `shebang-regex`                         | 3.0.0   | MIT                                                   | `pnpm-lock.yaml` |
+| smol-toml                             | `smol-toml`                             | 1.9.1   | BSD-3-Clause                                          | `pnpm-lock.yaml` |
 | source-map-js                         | `source-map-js`                         | 1.2.2   | BSD-3-Clause                                          | `pnpm-lock.yaml` |
+| strip-json-comments                   | `strip-json-comments`                   | 5.0.3   | MIT                                                   | `pnpm-lock.yaml` |
 | tinyglobby                            | `tinyglobby`                            | 0.2.17  | MIT                                                   | `pnpm-lock.yaml` |
 | ts-api-utils                          | `ts-api-utils`                          | 2.5.0   | MIT                                                   | `pnpm-lock.yaml` |
+| tslib                                 | `tslib`                                 | 2.9.1   | 0BSD (registry metadata; not fetched on this platform) | `pnpm-lock.yaml` |
 | type-check                            | `type-check`                            | 0.4.0   | MIT                                                   | `pnpm-lock.yaml` |
 | typescript-eslint                     | `typescript-eslint`                     | 8.71.2  | MIT                                                   | `pnpm-lock.yaml` |
 | typescript                            | `typescript`                            | 5.4.5   | Apache-2.0                                            | `pnpm-lock.yaml` |
 | typescript                            | `typescript`                            | 6.0.3   | Apache-2.0                                            | `pnpm-lock.yaml` |
+| unbash                                | `unbash`                                | 6.0.5   | ISC                                                   | `pnpm-lock.yaml` |
 | undici-types                          | `undici-types`                          | 7.24.6  | MIT                                                   | `pnpm-lock.yaml` |
 | uri-js                                | `uri-js`                                | 4.4.1   | BSD-2-Clause                                          | `pnpm-lock.yaml` |
 | vite                                  | `vite`                                  | 8.3.4   | MIT                                                   | `pnpm-lock.yaml` |
+| walk-up-path                          | `walk-up-path`                          | 4.0.0   | ISC                                                   | `pnpm-lock.yaml` |
 | which                                 | `which`                                 | 2.0.2   | ISC                                                   | `pnpm-lock.yaml` |
 | word-wrap                             | `word-wrap`                             | 1.2.5   | MIT                                                   | `pnpm-lock.yaml` |
+| yaml                                  | `yaml`                                  | 2.9.1   | ISC                                                   | `pnpm-lock.yaml` |
 | yocto-queue                           | `yocto-queue`                           | 0.1.0   | MIT                                                   | `pnpm-lock.yaml` |
 
 ## Debian packages for the browser (generated)
@@ -545,3 +605,4 @@ remain embedded in the static executable; no notice or certificate file is added
 | platformdirs                    | `platformdirs`      | 4.14.8  | MIT          | transitive dependency of `textual` (`#34`) | `python/requirements.lock` (hashes)  |
 | Pygments (`pygments`)           | `pygments`          | 2.21.0  | BSD-2-Clause | transitive dependency of `textual` (`#34`) | `python/requirements.lock` (hashes)  |
 | typing-extensions               | `typing-extensions` | 4.16.0  | PSF-2.0      | transitive dependency of `textual` (`#34`) | `python/requirements.lock` (hashes)  |
+| vulture                         | `vulture`           | 2.16    | MIT          | tools (`deadcode-py` at full)              | `python/requirements.lock` (hashes)  |

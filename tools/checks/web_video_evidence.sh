@@ -232,7 +232,7 @@ fi
 printf '{"exit":%s,"mode":"%s","published":%s,"revision":"%s","beforeRevision":%s}\n' \
   "$status" "$mode" "$published" "$revision" "$before_json" >"$out_dir/command-result.json"
 
-if [[ "$status" == 0 && "${GITHUB_EVENT_NAME:-}" == pull_request ]]; then
+if [[ "$status" == 0 && "$mode" == "representative-smoke" && "${GITHUB_EVENT_NAME:-}" == pull_request ]]; then
   python3 "$root/tools/ci/story_evidence.py" --recording "$out_dir" --tested-sha "$revision" \
     --ffmpeg "$root/bazel-bin/tools/browser/browser/playwright-browsers/ffmpeg-1013/ffmpeg-linux" || status=$?
 fi

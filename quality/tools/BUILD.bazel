@@ -1,3 +1,10 @@
+# deadcode, built from the pinned golang.org/x/tools module (spec 011 FR-007).
+alias(
+    name = "deadcode",
+    actual = "@org_golang_x_tools//cmd/deadcode",
+    visibility = ["//visibility:public"],
+)
+
 # govulncheck, built from the pinned module (spec 011 T023); it reads a vulnerability database the caller names.
 alias(
     name = "govulncheck",

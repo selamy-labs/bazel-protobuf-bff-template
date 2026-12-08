@@ -14,7 +14,7 @@ import {
 } from "./oidc.js";
 
 /** What the sign-in is doing, or last did. Each state renders differently, and none is implied. */
-export type SignInState =
+type SignInState =
   | { status: "unconfigured" }
   | { status: "signed-out" }
   | { status: "completing" }

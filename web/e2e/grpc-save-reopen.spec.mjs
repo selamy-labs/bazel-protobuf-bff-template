@@ -3,7 +3,11 @@ import path from "node:path";
 
 import { expect, test } from "@playwright/test";
 
-import { runStory63SaveReopenFlow } from "./grpc-save-reopen.mjs";
+import {
+  allocateLoopbackAddr,
+  runStory63SaveReopenFlow,
+  waitPortClosed,
+} from "./grpc-save-reopen.mjs";
 
 const required = (name) => {
   const value = process.env[name];
@@ -32,4 +36,28 @@ test("seeded user saves via browser, reads via CLI, sees unavailable during owne
   expect(Number(evidence.media.brightRatio)).toBeGreaterThanOrEqual(0.005);
   expect(evidence.media.gifBytes).toBeGreaterThan(0);
   expect(evidence.media.webmBytes).toBeGreaterThan(0);
+});
+
+test("cleans up fake gRPC owner and static site when BFF startup fails", async ({ browser }) => {
+  test.setTimeout(30000);
+  const outRoot = process.env.TEST_UNDECLARED_OUTPUTS_DIR ?? "test-results";
+  const ownerAddr = await allocateLoopbackAddr();
+  const siteAddr = await allocateLoopbackAddr();
+  const sitePort = Number(siteAddr.split(":")[1]);
+
+  await expect(
+    runStory63SaveReopenFlow({
+      browser,
+      outDir: path.join(outRoot, "grpc-save-reopen-startup-fail"),
+      bffBin: "/bin/false",
+      grpcOwnerBin: required("GRPC_OWNER_BIN"),
+      notesCliBin: required("NOTES_CLI_BIN"),
+      webDist: required("WEB_DIST"),
+      ownerAddr,
+      sitePort,
+    }),
+  ).rejects.toThrow(/bff-dev exited early/);
+
+  await waitPortClosed(ownerAddr, 2000);
+  await waitPortClosed(siteAddr, 2000);
 });

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -107,10 +108,6 @@ func checkUnexpectedModuleFiles(path, name, relDir string) error {
 	return validateRootModuleFiles(path, name)
 }
 
-func checkConfigDirEntry(path, name, relDir string) error {
-	return checkUnexpectedModuleFiles(path, name, relDir)
-}
-
 func verifyNoForbiddenFiles(configDir string) error {
 	return filepath.Walk(configDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
@@ -123,7 +120,7 @@ func verifyNoForbiddenFiles(configDir string) error {
 			return nil
 		}
 		rel, _ := filepath.Rel(configDir, path)
-		return checkConfigDirEntry(path, info.Name(), filepath.ToSlash(filepath.Dir(rel)))
+		return checkUnexpectedModuleFiles(path, info.Name(), filepath.ToSlash(filepath.Dir(rel)))
 	})
 }
 
@@ -329,7 +326,7 @@ func verifyDeclaredResources(resources []any) error {
 		"google_cloud_run_v2_service.bff",
 		"google_cloud_run_v2_service_iam_member.public_invoker",
 	}
-	if !equalSlices(declared, expected) {
+	if !slices.Equal(declared, expected) {
 		return fmt.Errorf("offline: the resource graph is not the two declared resources")
 	}
 	return nil
@@ -347,7 +344,7 @@ func verifyPlannedResources(pvResources []any) error {
 		"google_cloud_run_v2_service.bff",
 		"google_cloud_run_v2_service_iam_member.public_invoker",
 	}
-	if !equalSlices(planned, expected) {
+	if !slices.Equal(planned, expected) {
 		return fmt.Errorf("offline: the resource graph is not the two declared resources")
 	}
 	return nil
@@ -360,7 +357,7 @@ func checkScalingBounds(tExpr map[string]any) error {
 	}
 	sMap, _ := scalingList[0].(map[string]any)
 	maxInstRefs := getNestedReferences(sMap, "max_instance_count")
-	if !containsString(maxInstRefs, "local.inputs.bounds.max_instances") {
+	if !slices.Contains(maxInstRefs, "local.inputs.bounds.max_instances") {
 		return fmt.Errorf("offline: max_instance_count does not derive from the inputs bounds")
 	}
 	for _, ref := range maxInstRefs {
@@ -379,11 +376,11 @@ func checkBFFServiceWiring(rMap map[string]any) error {
 	}
 	tExpr, _ := tmplList[0].(map[string]any)
 	concRefs := getNestedReferences(tExpr, "max_instance_request_concurrency")
-	if !containsString(concRefs, "local.inputs.bounds.concurrency") {
+	if !slices.Contains(concRefs, "local.inputs.bounds.concurrency") {
 		return fmt.Errorf("offline: concurrency does not derive from the inputs bounds")
 	}
 	timeoutRefs := getNestedReferences(tExpr, "timeout")
-	if !containsString(timeoutRefs, "local.inputs.bounds.request_timeout_seconds") {
+	if !slices.Contains(timeoutRefs, "local.inputs.bounds.request_timeout_seconds") {
 		return fmt.Errorf("offline: timeout does not derive from the inputs bounds")
 	}
 	for _, ref := range append(concRefs, timeoutRefs...) {
@@ -406,7 +403,7 @@ func verifyServiceBoundsWiring(resources []any) error {
 
 func verifyServingOutputKeys(val map[string]any) error {
 	for k := range val {
-		if !containsString(allowedServingKeys, k) {
+		if !slices.Contains(allowedServingKeys, k) {
 			return fmt.Errorf("offline: output serving contains unauthorized key: %s", k)
 		}
 	}
@@ -467,16 +464,16 @@ func verifyProviderConfig(cfg map[string]any) error {
 	googleExprs, _ := googleCfg["expressions"].(map[string]any)
 
 	projRefs := getNestedReferences(googleExprs, "project")
-	if !containsString(projRefs, "var.inputs_file") &&
-		!containsString(projRefs, "local.inputs") &&
-		!containsString(projRefs, "local.inputs.contract.project_id") {
+	if !slices.Contains(projRefs, "var.inputs_file") &&
+		!slices.Contains(projRefs, "local.inputs") &&
+		!slices.Contains(projRefs, "local.inputs.contract.project_id") {
 		return fmt.Errorf("offline: the provider is not bound to the funnel's project")
 	}
 
 	regRefs := getNestedReferences(googleExprs, "region")
-	if !containsString(regRefs, "var.inputs_file") &&
-		!containsString(regRefs, "local.inputs") &&
-		!containsString(regRefs, "local.inputs.contract.region") {
+	if !slices.Contains(regRefs, "var.inputs_file") &&
+		!slices.Contains(regRefs, "local.inputs") &&
+		!slices.Contains(regRefs, "local.inputs.contract.region") {
 		return fmt.Errorf("offline: the provider is not bound to the funnel's region")
 	}
 	return nil
@@ -640,27 +637,6 @@ func getNestedReferences(parent map[string]any, key string) []string {
 		}
 	}
 	return res
-}
-
-func containsString(slice []string, val string) bool {
-	for _, item := range slice {
-		if item == val {
-			return true
-		}
-	}
-	return false
-}
-
-func equalSlices(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }
 
 type tofuInvocation struct {
@@ -1265,7 +1241,7 @@ func checkTofuInitCmd(inv tofuInvocation) error {
 		return fmt.Errorf("offline: tofu init must not contain global flags in apply step")
 	}
 	expected := []string{"-input=false", "-lockfile=readonly"}
-	if !equalSlices(inv.args, expected) {
+	if !slices.Equal(inv.args, expected) {
 		return fmt.Errorf("offline: tofu init must accept only exact arguments -input=false -lockfile=readonly")
 	}
 	return nil
@@ -1276,7 +1252,7 @@ func checkTofuApplyCmd(inv tofuInvocation) error {
 		return fmt.Errorf("offline: tofu apply must accept only exact arguments -input=false -auto-approve /workspace/plan.tfplan")
 	}
 	expected := []string{"-input=false", "-auto-approve", "/workspace/plan.tfplan"}
-	if !equalSlices(inv.args, expected) {
+	if !slices.Equal(inv.args, expected) {
 		return fmt.Errorf("offline: tofu apply must accept only exact arguments -input=false -auto-approve /workspace/plan.tfplan")
 	}
 	return nil
@@ -2319,17 +2295,8 @@ func validateApplyScriptTracker(script string, requirePipedSha bool) error {
 	return tracker.verify(requirePipedSha)
 }
 
-func checkApprovalDigestVerification(script string) error {
-	return validateApplyScriptTracker(script, false)
-}
-
 func validateApplyScriptWithPipelineRule(script string, requirePipedSha bool) error {
-	var err error
-	if requirePipedSha {
-		err = validateApplyScriptTracker(script, true)
-	} else {
-		err = checkApprovalDigestVerification(script)
-	}
+	err := validateApplyScriptTracker(script, requirePipedSha)
 	if err != nil {
 		return err
 	}
@@ -2484,7 +2451,7 @@ func verifyCanonicalNonApplySteps(stepMap map[string]cloudbuildStep) error {
 		if err != nil {
 			return err
 		}
-		if !equalSlices(lines, expectedNonApplyStepLines[stepID]) {
+		if !slices.Equal(lines, expectedNonApplyStepLines[stepID]) {
 			return fmt.Errorf("offline: step %s script does not match canonical pipeline contract", stepID)
 		}
 	}

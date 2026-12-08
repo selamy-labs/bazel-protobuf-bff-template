@@ -539,7 +539,34 @@ grep -qF "pr merge 42 --rebase --match-head-commit $clean_fork_sha --repo selamy
 # Form 6b: default invocation chooses upstream over fork origin
 expect_merge_in_repo "$fork_repo" "merge_pr.sh prefers upstream over fork origin on default invocation" 0 "selamy-labs-bot" 42 --match-head-commit "$clean_fork_sha"
 grep -qF "pr merge 42 --rebase --match-head-commit $clean_fork_sha --repo selamy-labs/bazel-protobuf-bff-template" "$gh_merge_log" || { echo "FAIL expected merge command with upstream target in log for default invocation"; failures=$((failures + 1)); }
+
+# Form 6c: explicit target selects matching origin when upstream has a different slug
+expect_merge_in_repo "$fork_repo" "merge_pr.sh selects matching origin over non-matching upstream with explicit target" 0 "selamy-labs-bot" 42 --match-head-commit "$clean_fork_sha" --repo fork-user/bazel-protobuf-bff-template
+grep -qF "pr merge 42 --rebase --match-head-commit $clean_fork_sha --repo fork-user/bazel-protobuf-bff-template" "$gh_merge_log" || { echo "FAIL expected merge command with fork-user target in log"; failures=$((failures + 1)); }
 rm -rf "$fork_repo"
+
+# 7. Custom-named remote fallback: non-GitHub origin and custom remote mirror
+mirror_repo="$T/mirror-repo"
+git init -q -b main "$mirror_repo"
+git -C "$mirror_repo" remote add origin "https://gitlab.example.com/other-org/other-repo.git"
+git -C "$mirror_repo" remote add mirror "https://github.com/selamy-labs/bazel-protobuf-bff-template.git"
+(cd "$mirror_repo" && printf 'initial\n' >a.txt && git add . && GIT_AUTHOR_NAME="claude-cir" GIT_AUTHOR_EMAIL="claude-cir@selamy.dev" GIT_COMMITTER_NAME="selamy-labs-bot" GIT_COMMITTER_EMAIL="github-bot@selamy.dev" git commit -q -m "initial bot merge commit")
+mkdir -p "$mirror_repo/tools/release"
+cp "$allow_src" "$mirror_repo/tools/release/neutrality.allow"
+cp "$neut_src" "$mirror_repo/tools/release/neutrality.sh"
+cp "$vrm_src" "$mirror_repo/tools/release/verify_rebase_merge.sh"
+chmod +x "$mirror_repo/tools/release/"*.sh
+(cd "$mirror_repo" && GIT_AUTHOR_NAME="claude-cir" GIT_AUTHOR_EMAIL="claude-cir@selamy.dev" GIT_COMMITTER_NAME="claude-cir" GIT_COMMITTER_EMAIL="claude-cir@selamy.dev" git commit -q --allow-empty -m "clean candidate commit")
+clean_mirror_sha="$(git -C "$mirror_repo" rev-parse HEAD)"
+
+# Form 7a: explicit target falls back to custom-named remote mirror
+expect_merge_in_repo "$mirror_repo" "merge_pr.sh resolves custom-named remote mirror with explicit target" 0 "selamy-labs-bot" 42 --match-head-commit "$clean_mirror_sha" --repo selamy-labs/bazel-protobuf-bff-template
+grep -qF "pr merge 42 --rebase --match-head-commit $clean_mirror_sha --repo selamy-labs/bazel-protobuf-bff-template" "$gh_merge_log" || { echo "FAIL expected merge command from mirror remote with explicit target in log"; failures=$((failures + 1)); }
+
+# Form 7b: default invocation falls back past non-GitHub origin to custom-named remote mirror
+expect_merge_in_repo "$mirror_repo" "merge_pr.sh resolves custom-named remote mirror on default invocation" 0 "selamy-labs-bot" 42 --match-head-commit "$clean_mirror_sha"
+grep -qF "pr merge 42 --rebase --match-head-commit $clean_mirror_sha --repo selamy-labs/bazel-protobuf-bff-template" "$gh_merge_log" || { echo "FAIL expected merge command from mirror remote on default invocation in log"; failures=$((failures + 1)); }
+rm -rf "$mirror_repo"
 
 # Negative test: governance.sh --merge-pr fails closed without merge_pr.sh, with zero gh calls
 missing_helper_dir="$T/missing-helper"

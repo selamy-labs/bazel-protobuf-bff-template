@@ -418,6 +418,42 @@ playwright.playwright_test(
     no_copy_to_bin = ["//clients/python/notes_cli:main.py"],
 )
 
+# Owner reopen and second-identity privacy refusal across browser, CLI, shared BFF, and fake Notes gRPC owner (#65, #66).
+playwright.playwright_test(
+    name = "notes_privacy_e2e_test",
+    size = "medium",
+    args = [
+        "test",
+        "--config",
+        "web/e2e/playwright.config.mjs",
+        "notes-privacy.spec.mjs",
+        "--workers=1",
+        "--timeout=90000",
+    ],
+    data = BROWSER_DATA + [
+        "grpc-media.mjs",
+        "grpc-save-reopen.mjs",
+        "issuer.mjs",
+        "notes-privacy.spec.mjs",
+        "playwright.config.mjs",
+        "stack.mjs",
+        "video-evidence.mjs",
+        "//:node_modules/@playwright/test",
+        "//bff/cmd/bff-dev",
+        "//bff/testing/grpcstore/cmd:fake-notes-grpc",
+        "//clients/python/notes_cli",
+        "//web/app:dist_dev",
+        "//web/serve:serve_lib",
+    ],
+    env = BROWSER_ENV | {
+        "BFF_BIN": "$(rootpath //bff/cmd/bff-dev)",
+        "GRPC_OWNER_BIN": "$(rootpath //bff/testing/grpcstore/cmd:fake-notes-grpc)",
+        "NOTES_CLI_BIN": "$(rootpath //clients/python/notes_cli)",
+        "WEB_DIST": "$(rootpath //web/app:dist_dev)",
+    },
+    no_copy_to_bin = ["//clients/python/notes_cli:main.py"],
+)
+
 # Positive, negative, and derivative-adoption verification for Playwright video evidence (#27).
 js_test(
     name = "video_evidence_test",

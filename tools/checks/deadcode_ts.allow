@@ -1,0 +1,3 @@
+# Exact baseline findings for deadcode-ts (per-symbol allowlist; file-wide knip ignoreIssues is forbidden).
+web/e2e/grpc-save-reopen.mjs: unused export sha256Hex
+web/e2e/grpc-save-reopen.mjs: unused export startFakeGrpcOwner
