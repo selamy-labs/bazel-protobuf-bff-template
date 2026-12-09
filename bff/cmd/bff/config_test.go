@@ -482,12 +482,18 @@ func TestOIDCRelayExchangeRejectsMismatchedClientIDWithoutOutboundHTTP(t *testin
 	}))
 	defer issuerServer.Close()
 
-	relay := newOIDCRelay(issuerServer.URL, "browser-client")
+	relay := newOIDCRelay(issuerServer.URL, "browser-client", "https://app.example.com")
 	for _, tc := range [][4]string{
 		{"abc", "https://app.example.com/", "wrong-client", "v1"},
 		{"", "https://app.example.com/", "browser-client", "v1"},
 		{"abc", "", "browser-client", "v1"},
 		{"abc", "https://app.example.com/", "browser-client", ""},
+		{"abc", "https://other.example.invalid/", "browser-client", "v1"},
+		{"abc", "http://app.example.com/", "browser-client", "v1"},
+		{"abc", "https://app.example.com", "browser-client", "v1"},
+		{"abc", "https://app.example.com/?x=1", "browser-client", "v1"},
+		{"abc", "https://app.example.com/#frag", "browser-client", "v1"},
+		{"abc", "https://user" + "@" + "app.example.com/", "browser-client", "v1"},
 	} {
 		if _, err := relay.Exchange(t.Context(), tc[0], tc[1], tc[2], tc[3]); err == nil {
 			t.Fatalf("expected Exchange rejection for %q", tc)
@@ -499,5 +505,88 @@ func TestOIDCRelayExchangeRejectsMismatchedClientIDWithoutOutboundHTTP(t *testin
 	tok, err := relay.Exchange(t.Context(), "abc", "https://app.example.com/", "browser-client", "v1")
 	if err != nil || tok != "tok-ok" || hits.Load() != 2 {
 		t.Fatalf("expected valid Exchange to succeed with 2 requests, got tok=%q err=%v hits=%d", tok, err, hits.Load())
+	}
+	tokCallback, err := relay.Exchange(t.Context(), "abc", "https://app.example.com/auth/callback", "browser-client", "v1")
+	if err != nil || tokCallback != "tok-ok" || hits.Load() != 4 {
+		t.Fatalf("expected same-origin callback path Exchange to succeed, got tok=%q err=%v hits=%d", tokCallback, err, hits.Load())
+	}
+}
+
+func TestSingleOriginDerivationWithoutCookiesOrHardcodedDomains(t *testing.T) {
+	const customOrigin = "https://dev.example.invalid"
+	var issuerServer *httptest.Server
+	issuerServer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		docs := map[string]any{
+			"/.well-known/openid-configuration": map[string]any{
+				"issuer":                 issuerServer.URL,
+				"authorization_endpoint": issuerServer.URL + "/authorize",
+				"token_endpoint":         issuerServer.URL + "/token",
+			},
+			"/token": map[string]any{"id_token": "tok-custom"},
+		}
+		if doc, ok := docs[r.URL.Path]; ok {
+			_ = json.NewEncoder(w).Encode(doc)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer issuerServer.Close()
+
+	parsed, err := parse([]string{
+		"--allowed-origin=" + customOrigin,
+		"--verifier-issuer=" + issuerServer.URL,
+		"--verifier-audience=dev-client",
+		"--verifier-jwks-url=" + issuerServer.URL + "/jwks",
+		"--signin-client-id=dev-client",
+		"--web-root=" + webFixture(t),
+	}, noEnvironment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := configure(parsed, withVerifier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.Logger = slog.New(slog.DiscardHandler)
+	site := httptest.NewServer(server.NewHandler(config))
+	defer site.Close()
+
+	// Asset and config responses emit strict 'self' CSP, zero cookies, and exact CORS matching only BFF_ALLOWED_ORIGIN.
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, site.URL+"/config.json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Origin", customOrigin)
+	resp, err := site.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.Header.Get("Access-Control-Allow-Origin") != customOrigin ||
+		resp.Header.Get("Access-Control-Allow-Credentials") != "" ||
+		len(resp.Header.Values("Set-Cookie")) != 0 ||
+		resp.Header.Get("Content-Security-Policy") != browserContentSecurityPolicy {
+		t.Fatalf("unexpected headers for custom origin: %+v", resp.Header)
+	}
+
+	// Sign-in code exchange accepts callback URLs on BFF_ALLOWED_ORIGIN and rejects off-origin callbacks.
+	client := authv1connect.NewSignInServiceClient(connect.NewClient(connecthttp.NewTransport(site.Client(), site.URL)))
+	exch, err := client.ExchangeSignInCode(t.Context(), &authv1.ExchangeSignInCodeRequest{
+		Code:         "abc",
+		RedirectUri:  customOrigin + "/auth/callback",
+		ClientId:     "dev-client",
+		CodeVerifier: "verifier-1",
+	})
+	if err != nil || exch.GetIdToken() != "tok-custom" {
+		t.Fatalf("expected custom-origin callback exchange to succeed, got (%+v, %v)", exch, err)
+	}
+	if _, err := client.ExchangeSignInCode(t.Context(), &authv1.ExchangeSignInCodeRequest{
+		Code:         "abc",
+		RedirectUri:  "https://other.example.invalid/auth/callback",
+		ClientId:     "dev-client",
+		CodeVerifier: "verifier-1",
+	}); err == nil {
+		t.Fatal("expected off-origin callback exchange to be rejected")
 	}
 }
