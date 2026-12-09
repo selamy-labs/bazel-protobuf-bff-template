@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify that repo-relative paths cited in README.md, AGENTS.md, docs/**, and specs/** exist on disk."""
+"""Verify repo-relative cited paths, completed-task targets, active requirement bans, and mockup references."""
 
 from __future__ import annotations
 
@@ -70,7 +70,34 @@ IGNORED_TOP_DIRS = frozenset(
 
 
 _MIN_FIELD_PARTS = 2
+_SPEC_TASKS_PARTS = 3
+_WILDCARD_SUFFIX_LEN = 4
 _EXIT_REFUSAL = 11
+
+COMPLETED_TASK_RE = re.compile(r"^\s*-\s*\[[xX]\]\s+")
+BAZEL_TARGET_RE = re.compile(r"(?<![A-Za-z0-9_@:/.-])//([A-Za-z0-9_./-]*)(?::([A-Za-z0-9_.-]+))?")
+BUILD_TARGET_NAME_RE = re.compile(r'\bname\s*=\s*["\']([^"\']+)["\']')
+BARE_REPO_PATH_RE = re.compile(r"(?<![A-Za-z0-9_@:/.-])(\.?[A-Za-z0-9_-]+(?:/[A-Za-z0-9._-]+)+/?)")
+URL_SPAN_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s)>\"']+")
+MOCKUP_EXT_HINT_RE = re.compile(r"\.(?:png|jpe?g|webp|zip)\b", re.IGNORECASE)
+BANNED_REQUIREMENT_RE = re.compile(r"\b(?:uat[\s-]+pill|test[\s-]+banner|fake[\s-]+sign[\s-]?in)\b", re.IGNORECASE)
+SUPERSEDED_RE = re.compile(r"\bsuperseded\b", re.IGNORECASE)
+CLAUSE_SPLIT_RE = re.compile(r";|\.\s+")
+PROHIBITION_PREFIX_RE = re.compile(
+    r"\b(?:zero|no|never|without|forbid(?:s|den)?|prohibit(?:s|ed|ing|ion)?|banned|banning|bans|ban|"
+    r"disallow(?:s|ed)?|remove(?:s|d)?|omit(?:s|ted)?|reject(?:s|ed|ing)?|refuse(?:s|d|ing)?|"
+    r"avoid(?:s|ed)?|free\s+of|must\s+not|shall\s+not|may\s+not|cannot|do\s+not|does\s+not|"
+    r"not\s+(?:show|render|display|require|include|allow|permit|use|ship|have|need))\b",
+    re.IGNORECASE,
+)
+PROHIBITION_SUFFIX_RE = re.compile(
+    r"\b(?:(?:is|are|must\s+be|stays?|remains?)\s+)?(?:forbidden|prohibited|banned|disallowed|"
+    r"absent|removed|omitted|rejected|refused|not\s+allowed|not\s+permitted)\b",
+    re.IGNORECASE,
+)
+MOCKUP_BINARY_EXTS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".zip"})
+MOCKUP_DIR_RE = re.compile(r"(?:^|/)[^/]*(?:mockup|frames)[^/]*/", re.IGNORECASE)
+BAZEL_WILDCARD_TARGETS = frozenset({"all", "all-targets"})
 
 
 @dataclass(frozen=True)
@@ -529,6 +556,237 @@ def _find_stale_baseline_entries(
     return stale
 
 
+def _iter_non_fenced_lines(doc: Path) -> list[tuple[int, str]]:
+    active: list[tuple[int, str]] = []
+    in_fence = False
+    for lineno, line in enumerate(doc.read_text(encoding="utf-8").splitlines(), 1):
+        if _is_fence_marker(line):
+            in_fence = not in_fence
+            continue
+        if not in_fence:
+            active.append((lineno, line))
+    return active
+
+
+def _is_spec_tasks_doc(rel_doc: str) -> bool:
+    parts = rel_doc.split("/")
+    return len(parts) == _SPEC_TASKS_PARTS and parts[0] == "specs" and parts[2] == "tasks.md"
+
+
+def _find_build_file(root: Path, pkg: str) -> Path | None:
+    pkg_dir = root / pkg if pkg else root
+    if not pkg_dir.is_dir():
+        return None
+    for name in ("BUILD.bazel", "BUILD"):
+        candidate = pkg_dir / name
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _dir_has_build_file(pkg_dir: Path) -> bool:
+    if not pkg_dir.is_dir():
+        return False
+    return any(pkg_dir.rglob("BUILD.bazel")) or any(pkg_dir.rglob("BUILD"))
+
+
+def _load_build_targets(
+    root: Path, pkg: str, cache: dict[str, tuple[bool, frozenset[str]]]
+) -> tuple[bool, frozenset[str]]:
+    if pkg in cache:
+        return cache[pkg]
+    build_file = _find_build_file(root, pkg)
+    if build_file is None:
+        result = (False, frozenset())
+    else:
+        names = frozenset(BUILD_TARGET_NAME_RE.findall(build_file.read_text(encoding="utf-8")))
+        result = (True, names)
+    cache[pkg] = result
+    return result
+
+
+def _normalize_bazel_target(pkg_raw: str, target_name: str | None) -> tuple[str, str, str | None]:
+    if target_name is not None:
+        clean_target = target_name.rstrip(".") if not target_name.endswith("...") else target_name
+        clean_pkg = pkg_raw.rstrip("/")
+        return f"//{clean_pkg}:{clean_target}", clean_pkg, clean_target
+    clean_pkg = pkg_raw if pkg_raw.endswith("...") else pkg_raw.rstrip(".")
+    clean_pkg = clean_pkg.rstrip("/")
+    return f"//{clean_pkg}", clean_pkg, None
+
+
+def _check_bazel_target(
+    root: Path, raw: str, pkg: str, target_name: str | None, build_cache: dict[str, tuple[bool, frozenset[str]]]
+) -> str | None:
+    if pkg == "...":
+        return None
+    if pkg.endswith("/..."):
+        pkg_dir = pkg[:-_WILDCARD_SUFFIX_LEN].rstrip("/")
+        if _dir_has_build_file(root / pkg_dir):
+            return None
+        return f"completed task cites missing Bazel package tree '{raw}' (no BUILD.bazel under '{pkg_dir}')"
+    has_build, declared_names = _load_build_targets(root, pkg, build_cache)
+    pkg_label = pkg or "."
+    if not has_build:
+        return f"completed task cites missing Bazel package '{raw}' (no BUILD.bazel in '{pkg_label}')"
+    eff_name = target_name if target_name is not None else (pkg.rsplit("/", 1)[-1] if pkg else "")
+    target_path = (root / pkg / eff_name) if pkg else (root / eff_name)
+    if target_name in BAZEL_WILDCARD_TARGETS or not eff_name or eff_name in declared_names or target_path.exists():
+        return None
+    return f"completed task cites missing Bazel target '{raw}' (not declared in '{pkg_label}/BUILD.bazel')"
+
+
+def _extract_bare_task_paths(root: Path, line: str, top_dirs: frozenset[str]) -> list[tuple[str, str]]:
+    stripped = BACKTICK_RE.sub(" ", line)
+    stripped = MD_LINK_RE.sub(" ", stripped)
+    stripped = URL_SPAN_RE.sub(" ", stripped)
+    stripped = BAZEL_TARGET_RE.sub(" ", stripped)
+    missing: list[tuple[str, str]] = []
+    for match in BARE_REPO_PATH_RE.finditer(stripped):
+        tok = match.group(1).rstrip(".,;:)")
+        if not tok or any(ch in tok for ch in ("*", "<", ">", "{", "}")):
+            continue
+        parts = tok.rstrip("/").split("/")
+        if ".." in parts or "..." in parts or parts[0] not in top_dirs:
+            continue
+        if not _is_explicit_path_span(tok, parts):
+            continue
+        resolved_rel, exists = _resolve_within_root(root, root, tok)
+        if not exists:
+            missing.append((tok, resolved_rel))
+    return missing
+
+
+def _check_completed_spec_tasks(
+    root: Path,
+    rel_doc: str,
+    active_lines: list[tuple[int, str]],
+    top_dirs: frozenset[str],
+    build_cache: dict[str, tuple[bool, frozenset[str]]],
+) -> list[str]:
+    if not _is_spec_tasks_doc(rel_doc):
+        return []
+    findings: list[str] = []
+    for lineno, line in active_lines:
+        if not COMPLETED_TASK_RE.match(line):
+            continue
+        for match in BAZEL_TARGET_RE.finditer(line):
+            raw, pkg, target_name = _normalize_bazel_target(match.group(1), match.group(2))
+            err = _check_bazel_target(root, raw, pkg, target_name, build_cache)
+            if err is not None:
+                findings.append(f"cited-paths {rel_doc}:{lineno}: {err}")
+        for tok, resolved_rel in _extract_bare_task_paths(root, line, top_dirs):
+            findings.append(
+                f"cited-paths {rel_doc}:{lineno}: completed task cites missing path '{tok}' "
+                f"(resolved: '{resolved_rel}')"
+            )
+    return findings
+
+
+def _clause_for_span(line: str, start: int, end: int) -> tuple[str, int, int]:
+    clause_start = 0
+    for sep in CLAUSE_SPLIT_RE.finditer(line):
+        if sep.end() <= start:
+            clause_start = sep.end()
+        elif sep.start() >= end:
+            return line[clause_start : sep.start()], start - clause_start, end - clause_start
+    return line[clause_start:], start - clause_start, end - clause_start
+
+
+def _is_prohibited_context(line: str, start: int, end: int) -> bool:
+    clause, rel_start, rel_end = _clause_for_span(line, start, end)
+    return bool(PROHIBITION_PREFIX_RE.search(clause[:rel_start]) or PROHIBITION_SUFFIX_RE.search(clause[rel_end:]))
+
+
+def _check_banned_active_requirements(rel_doc: str, active_lines: list[tuple[int, str]]) -> list[str]:
+    if not rel_doc.startswith(("docs/", "specs/")):
+        return []
+    findings: list[str] = []
+    for lineno, line in active_lines:
+        if SUPERSEDED_RE.search(line):
+            continue
+        for match in BANNED_REQUIREMENT_RE.finditer(line):
+            if _is_prohibited_context(line, match.start(), match.end()):
+                continue
+            findings.append(
+                f"cited-paths {rel_doc}:{lineno}: banned active requirement '{match.group(0)}' "
+                "(mark historical notes Superseded or state as an explicit prohibition)"
+            )
+    return findings
+
+
+def _is_local_mockup_binary_path(raw: str) -> bool:
+    clean = raw.split("#", 1)[0].split("?", 1)[0].strip()
+    if not clean or clean.startswith("#") or SCHEME_RE.match(clean):
+        return False
+    if any(ch in clean for ch in ("*", "<", ">", "{", "}")):
+        return False
+    suffix = Path(clean).suffix.lower()
+    return suffix in MOCKUP_BINARY_EXTS and bool(MOCKUP_DIR_RE.search(clean))
+
+
+def _iter_line_mockup_candidates(line: str) -> list[tuple[str, int, int]]:
+    if not MOCKUP_EXT_HINT_RE.search(line):
+        return []
+    candidates: list[tuple[str, int, int]] = []
+    for match in MD_LINK_RE.finditer(line):
+        target = _parse_markdown_link_target(match.group(1))
+        if _is_local_mockup_binary_path(target):
+            candidates.append((target, match.start(), match.end()))
+    for match in BACKTICK_RE.finditer(line):
+        span = match.group(1).strip()
+        if _is_local_mockup_binary_path(span):
+            candidates.append((span, match.start(), match.end()))
+    masked = MD_LINK_RE.sub(lambda m: " " * len(m.group(0)), line)
+    masked = BACKTICK_RE.sub(lambda m: " " * len(m.group(0)), masked)
+    masked = URL_SPAN_RE.sub(lambda m: " " * len(m.group(0)), masked)
+    for match in BARE_REPO_PATH_RE.finditer(masked):
+        tok = match.group(1).rstrip(".,;:)")
+        if _is_local_mockup_binary_path(tok):
+            candidates.append((tok, match.start(), match.end()))
+    return candidates
+
+
+def _check_non_release_mockup_binaries(
+    rel_doc: str,
+    active_lines: list[tuple[int, str]],
+    allowed_baseline_keys: set[tuple[str, str]],
+) -> list[str]:
+    findings: list[str] = []
+    for lineno, line in active_lines:
+        if SUPERSEDED_RE.search(line):
+            continue
+        seen_on_line: set[str] = set()
+        for raw, start, end in _iter_line_mockup_candidates(line):
+            if raw in seen_on_line or (rel_doc, raw) in allowed_baseline_keys:
+                continue
+            if _is_prohibited_context(line, start, end):
+                continue
+            seen_on_line.add(raw)
+            findings.append(
+                f"cited-paths {rel_doc}:{lineno}: non-release local mockup binary citation '{raw}' "
+                "(mockups must reference release artifacts, not tracked repo binaries)"
+            )
+    return findings
+
+
+def _collect_policy_findings(
+    root: Path,
+    docs: list[Path],
+    top_dirs: frozenset[str],
+    allowed_baseline_keys: set[tuple[str, str]],
+) -> list[str]:
+    findings: list[str] = []
+    build_cache: dict[str, tuple[bool, frozenset[str]]] = {}
+    for doc in docs:
+        rel_doc = doc.relative_to(root).as_posix()
+        active_lines = _iter_non_fenced_lines(doc)
+        findings.extend(_check_completed_spec_tasks(root, rel_doc, active_lines, top_dirs, build_cache))
+        findings.extend(_check_banned_active_requirements(rel_doc, active_lines))
+        findings.extend(_check_non_release_mockup_binaries(rel_doc, active_lines, allowed_baseline_keys))
+    return findings
+
+
 def check_repository(
     root: Path, baseline_path: Path | None = None, base_ref: str | None = None
 ) -> tuple[int, list[str], str]:
@@ -567,6 +825,7 @@ def check_repository(
         findings.extend(
             _find_stale_baseline_entries(root, baseline_path, baseline_entries, allowed_baseline_keys, matched_baseline)
         )
+    findings.extend(_collect_policy_findings(root, docs, top_dirs, allowed_baseline_keys))
 
     summary = (
         f"measurement: cited-paths {len(docs)} files scanned, {live_verified} live citations verified "

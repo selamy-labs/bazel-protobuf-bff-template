@@ -156,7 +156,7 @@ scenarios; the deliberately broken variant fails.
 
 - [x] T062 [US4] CI `policy` shard: build `//quality/...` from a worktree at `base_revision`, run it against the proposal tree, read-only permissions, no secrets, in `.github/workflows/ci.yml` and `quality/policy/from_base.sh`
 - [x] T063 [US4] Coverage floors that only rise vs base in `quality/checks/coverage_floor.go` and `quality/coverage_floors.json`
-- [x] T064 [US4] Complete CI as registry shards only (`//quality:run --stage=full --shard=build-test|e2e|coverage|policy`), read-only permissions, aggregate `gate` on latest attempts; in `.github/workflows/ci.yml`
+- [x] T064 [US4] Complete CI as registry shards only (`//:quality --stage=full --shard=build-test|e2e|coverage|policy`), read-only permissions, aggregate `gate` on latest attempts; in `.github/workflows/ci.yml` (Superseded (2026-12-08): runner target landed at root `//:quality`)
 - [x] T065 [US4] Per-job receipts (contracts/evidence-receipt.md) uploaded with `if-no-files-found: error`
 - [x] T066 [US4] Parity check: every CI policy step is a `--stage=full --shard=` call, union of shards == `full`, no inline policy commands, in `quality/checks/ci_parity_test.sh`
 - [ ] T067 [US4] **Blocked on py#26 release**: adopt the shared policy-diff/trusted-baseline contract and its fixtures (removed check/stage, narrowed scope, tampering, stale/self-issued authorization, authorized exception, malformed evidence); delete any interim code it supersedes

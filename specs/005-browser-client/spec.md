@@ -112,6 +112,8 @@ A developer runs one command and gets the app locally, with test identity clearl
 - **FR-007**: A broken error mapping MUST fail the matching named scenarios and only those.
 - **FR-008**: The production web build MUST contain no test identity, and the dev build MUST label it
   on screen.
+  - Superseded (2026-12-08): the `test-identity` dev build label applies strictly to the loopback local development harness (`//tools/dev`); hosted DEV serves the production web bundle with real OIDC sign-in and matches production visually and functionally (zero UAT pill, zero test banner, zero form footers, zero fake sign-in).
+  - Source (2026-12-08): "Hosted DEV matches production: zero UAT pill, test banner, or form footers."
 - **FR-009**: One command MUST start the server and page for local use.
 - **FR-010**: These tests MUST join the verifier's required inventory, and the fresh-clone witness
   MUST cover the browser path.
@@ -159,7 +161,7 @@ A developer runs one command and gets the app locally, with test identity clearl
 
 - The UI is deliberately minimal: one form and one lookup, with no styling system.
 - A production credential source is an adopter's work. The production build reports that sign-in is
-  not configured, and its calls are refused.
+  not configured, and its calls are refused. (Superseded (2026-12-08): `web/app/signin/` provides real OIDC authorization-code PKCE sign-in for hosted DEV and production; `test-identity` stays strictly loopback local development only.)
 - The server and page run on different origins, which makes CORS real in tests.
 - Chromium only. Firefox and WebKit are a later addition.
 - The hermetic browser is pinned for Linux x86_64 only. Other hosts fail with a clear message.
