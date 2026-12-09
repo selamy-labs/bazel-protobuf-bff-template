@@ -23,6 +23,10 @@ if grep -RIl -e 'planted-render-error' -e 'planted render error' "$production"; 
   echo "FAIL the production bundle contains the planted render error" >&2
   exit 1
 fi
+if grep -RIilE -e 'uat-pill' -e 'dev-banner' -e 'acceptance environment' -e 'user acceptance testing' -e 'test site' -e 'use invented details' "$production"; then
+  echo "FAIL the production bundle contains a forbidden environment marker or non-production copy" >&2
+  exit 1
+fi
 grep -Rq 'Sign-in is not configured' "$production" || { echo "FAIL production is not the bundle tested" >&2; exit 1; }
 grep -Rq 'test-identity\.' "$development" || { echo "FAIL the check cannot see test identity" >&2; exit 1; }
 grep -Rq 'planted-render-error' "$development" || { echo "FAIL the check cannot see the planted render error" >&2; exit 1; }

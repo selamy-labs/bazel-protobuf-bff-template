@@ -47,6 +47,7 @@
 //web/e2e:hosted_e2e_test e2e
 //web/e2e:signin_e2e_test e2e
 //web/e2e:same_origin_e2e_test e2e
+//web/e2e:prod_parity_e2e_test e2e
 //web/e2e:connect_fake_test e2e
 //web/e2e:video_evidence_test e2e
 //web/lint:eslint_test build-test
@@ -88,6 +89,7 @@
 //:web_video_evidence_script_test build-test
 //:story_evidence_producer_test build-test
 //:cited_paths_test build-test
+//:prod_parity_test build-test
 //:unused_targets_test build-test
 //:deadcode_go_test build-test
 //:deadcode_ts_test build-test
