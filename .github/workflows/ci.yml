@@ -65,7 +65,7 @@ jobs:
           path: ${{ steps.artifact.outputs.artifact_path }}
           include-hidden-files: true
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 3
 
   e2e:
     name: e2e
@@ -118,7 +118,7 @@ jobs:
           path: ${{ steps.artifact.outputs.artifact_path }}
           include-hidden-files: true
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 3
 
   policy:
     name: policy
@@ -165,7 +165,7 @@ jobs:
           path: ${{ steps.artifact.outputs.artifact_path }}
           include-hidden-files: true
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 3
 
   prek:
     name: prek
