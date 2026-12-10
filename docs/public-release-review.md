@@ -21,7 +21,15 @@ operator's record of the publication itself is outside this repository, which do
 - [ ] A secret scan (gitleaks) passes over the full history.
 - [ ] The following contain no organization-specific assumptions: CI references only
       GitHub-hosted runners or generic labels, there are no deployment values, and there is no
-      required account.
+      required account. (Superseded for this repository's active workflows, which now pin
+      `sengi-basic-2-ubuntu-2404` and `sengi-basic-4-ubuntu-2404` per `tools/ci/policy.json` and
+      `tools/ci/publish-policy.json`; downstream public consumers without that runner pool
+      substitute `ubuntu-24.04` in `.github/workflows/ci.yml`, `.github/workflows/publish.yml`,
+      `tools/ci/policy.json`, `tools/ci/publish-policy.json`, `quality/adapters/native.sh`, and
+      `tools/hooks/run-pinned.sh`, update `missing_gate_need` in `tools/ci/mutations.tsv` and
+      `extra_job` in `tools/ci/publish-mutations.tsv` to `ubuntu-24.04`, and remove
+      `hosted_runner_used` from `tools/ci/mutations.tsv` and `hosted_runner` from
+      `tools/ci/publish-mutations.tsv` to keep `//:ci_parity_test` and `actionlint` green.)
 - [ ] Docs make no claim of live enforcement (branch protection, billing, deployment) without
       platform readback.
 - [ ] A fresh clone on a clean host passes `tools/verify.sh --base=<commit>` with no credentials (T014). A rewritten public history changes every SHA, so re-anchor first (spec 007 R6).

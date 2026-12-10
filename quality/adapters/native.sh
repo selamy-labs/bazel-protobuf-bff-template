@@ -254,7 +254,15 @@ case "$check" in
       --check --no-config --no-editorconfig --print-width 100 --log-level warn
     ;;
   actionlint) # <NUL list>
-    on_files "$1" "$ACTIONLINT" -no-color -config-file /dev/null -shellcheck="$SHELLCHECK" -pyflakes=
+    cfg="$(mktemp)"
+    trap 'rm -f "$cfg"' EXIT
+    cat >"$cfg" <<'YAML'
+self-hosted-runner:
+  labels:
+    - sengi-basic-2-ubuntu-2404
+    - sengi-basic-4-ubuntu-2404
+YAML
+    on_files "$1" "$ACTIONLINT" -no-color -config-file "$cfg" -shellcheck="$SHELLCHECK" -pyflakes=
     ;;
   zizmor) # <NUL list>
     on_files "$1" "$ZIZMOR" --no-config --offline --persona=pedantic

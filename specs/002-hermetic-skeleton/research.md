@@ -58,9 +58,10 @@ which has no namespace isolation. That is the silent weakening the spec forbids.
   4. The explicit `--weak-isolation` opt-in, with labeled evidence.
 - The authoring host is **not** modified; that is out of authority. M1 evidence from it is
   labeled `weakened`.
-- CI (hosted ubuntu-24.04) lifts the restriction on the disposable VM with
-  `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` and verifies at full
-  isolation. This is unconfirmed until a hosted run exists (spec A2).
+- CI (`sengi-basic-4-ubuntu-2404` / `sengi-basic-2-ubuntu-2404`, migrated from hosted
+  `ubuntu-24.04`) lifts the restriction on the CI runner VM with
+  `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` to verify at full
+  isolation (verified at `isolation: full` on Sengi `build-test` and `e2e` runs).
 
 **macOS**: `build:macos --spawn_strategy=darwin-sandbox`. Unverified in M1.
 

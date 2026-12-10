@@ -1035,12 +1035,12 @@ YAML
 
   # MODULE.bazel go_sdk pin change forces gofmt rebuild even when old executable exists in output_base.
   : >"$work/fast-builds.log"
-  sed -i 's/version = "1\.27\.4"/version = "1.99.0"/' "$fast/MODULE.bazel"
+  sed -i 's/version = "1\.27\.5"/version = "1.99.0"/' "$fast/MODULE.bazel"
   printf 'package src\n\nfunc PinBump() int { return 1 }\n' >"$fast/src/pin_bump.go"
   git -C "$fast" add MODULE.bazel src/pin_bump.go
   commit "$fast" -q -m 'fast gofmt pin bumped'
   fast_rebuilt "changing go_sdk pin in MODULE.bazel rebuilds existing gofmt in output_base" "@go_sdk//:bin/gofmt"
-  sed -i 's/version = "1\.99\.0"/version = "1.27.4"/' "$fast/MODULE.bazel"
+  sed -i 's/version = "1\.99\.0"/version = "1.27.5"/' "$fast/MODULE.bazel"
   git -C "$fast" add MODULE.bazel
 
   # Complexity command dependency change forces complexity_bin rebuild despite existing output.
