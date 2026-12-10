@@ -21,7 +21,7 @@ unpinned_action	(.jobs["build-test"].steps[] | select(.uses // "" | test("^actio
 unlisted_action	.jobs["build-test"].steps += [{"name": "Cache", "uses": "example/cache@0123456789abcdef0123456789abcdef01234567"}]	uses
 write_permissions	.permissions.contents = "write"	permissions
 job_write_permissions	.jobs["build-test"].permissions = {"contents": "write"}	permissions
-missing_gate_need	.jobs.lint = {"name": "lint", "runs-on": "ubuntu-24.04", "timeout-minutes": 5, "steps": [{"name": "Verify", "run": "tools/verify.sh"}]}	needs
+missing_gate_need	.jobs.lint = {"name": "lint", "runs-on": "sengi-basic-2-ubuntu-2404", "timeout-minutes": 5, "steps": [{"name": "Verify", "run": "tools/verify.sh"}]}	needs
 gate_not_always	.jobs.gate.if = "success()"	if
 gate_body_softened	.jobs.gate.steps[0].run = "exit 0\n"	run body
 job_container	.jobs["build-test"].container = "example/image:latest"	container
@@ -34,6 +34,7 @@ concurrency_cancel_disabled	.concurrency["cancel-in-progress"] = false	concurren
 concurrency_group_pr_sha_only	.concurrency.group = "${{ github.workflow }}-${{ github.event_name }}-${{ github.sha }}"	concurrency
 concurrency_group_shared_ref	.concurrency.group = "${{ github.workflow }}-${{ github.ref }}"	concurrency
 runner_changed	.jobs["build-test"]["runs-on"] = "self-hosted"	runs-on
+hosted_runner_used	.jobs["build-test"]["runs-on"] = "ubuntu-24.04"	runs-on
 timeout_removed	del(.jobs["build-test"]["timeout-minutes"])	timeout-minutes
 verifier_flag_added	(.jobs["build-test"].steps[] | select(.name == "Verify")).run = "tools/verify.sh --shard=build-test \"--base=$POLICY_BASE\" --base-source=ci-event --offline"	run body
 gate_permission_write	.jobs.gate.permissions = {"contents": "write"}	permissions

@@ -19,7 +19,7 @@ concurrency:
 jobs:
   verify:
     name: verify
-    runs-on: ubuntu-24.04
+    runs-on: sengi-basic-4-ubuntu-2404
     timeout-minutes: 45
     permissions:
       contents: read
@@ -53,7 +53,7 @@ jobs:
   publish:
     name: publish
     needs: [verify]
-    runs-on: ubuntu-24.04
+    runs-on: sengi-basic-4-ubuntu-2404
     timeout-minutes: 30
     permissions:
       contents: write # attaches the pre-release and its assets to the tag; the job's own token, trusted source only
@@ -80,7 +80,7 @@ jobs:
   verify-published:
     name: verify-published
     needs: [publish]
-    runs-on: ubuntu-24.04
+    runs-on: sengi-basic-2-ubuntu-2404
     timeout-minutes: 15
     permissions: {}
     steps:

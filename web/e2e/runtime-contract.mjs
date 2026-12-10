@@ -53,7 +53,10 @@ export function checkRuntimeReceipt(receipt, expected) {
     throw new Error("runtime terminal receipt contract mismatch");
   }
   checkDaemonVersion({
-    Server: { Version: receipt.serverVersion, ApiVersion: receipt.serverApiVersion },
+    Server: {
+      Version: receipt.serverVersion,
+      ApiVersion: receipt.serverApiVersion,
+    },
   });
   const actual = {
     schemaVersion: receipt.schemaVersion,
@@ -112,20 +115,88 @@ export async function reconcileOwnedContainers({ docker, owned, runId }) {
   return { remaining, reconciled: candidates.size };
 }
 
-function processConfig(value) {
-  return { user: value?.User, entrypoint: value?.Entrypoint, command: value?.Cmd ?? [] };
+export function parseLoadedImageRef(loadOutput) {
+  const refs = String(loadOutput ?? "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .map((line) => /^Loaded image(?: ID)?:\s+(\S+)$/.exec(line)?.[1])
+    .filter(Boolean);
+  if (refs.length !== 1) {
+    throw new Error("docker image load output must name exactly one loaded image");
+  }
+  return refs[0];
 }
-const productionProcess = { user: "65532:65532", entrypoint: ["/bff"], command: [] };
-export function checkLoadedImage(value, identity) {
+
+function needsDefaultRegistry(ref) {
+  if (!ref || ref.startsWith("sha256:")) return false;
+  const slash = ref.indexOf("/");
+  if (slash <= 0) return false;
+  const firstSegment = ref.slice(0, slash);
+  return !firstSegment.includes(".") && !firstSegment.includes(":");
+}
+
+export function loadedImageCandidates(identity, loadOutput) {
+  const loadedRef = parseLoadedImageRef(loadOutput);
+  const raw = [identity?.configDigest, identity?.manifestDigest, loadedRef];
+  if (needsDefaultRegistry(loadedRef)) {
+    raw.push(`docker.io/${loadedRef}`);
+  }
+  const seen = new Set();
+  const candidates = [];
+  for (const item of raw) {
+    if (typeof item === "string" && item.length > 0 && !seen.has(item)) {
+      seen.add(item);
+      candidates.push(item);
+    }
+  }
+  return candidates;
+}
+
+function processConfig(value) {
+  return {
+    user: value?.User,
+    entrypoint: value?.Entrypoint,
+    command: value?.Cmd ?? [],
+  };
+}
+const productionProcess = {
+  user: "65532:65532",
+  entrypoint: ["/bff"],
+  command: [],
+};
+function hasMismatchedDescriptor(value, manifestDigest) {
+  if (!value || value.Descriptor === undefined) return false;
+  return value.Descriptor === null || value.Descriptor.digest !== manifestDigest;
+}
+
+function matchesManifestDigest(actualId, identity, allowManifestDigest) {
+  if (!allowManifestDigest || !identity) return false;
+  const manifest = identity.manifestDigest;
+  return typeof manifest === "string" && SHA256_RE.test(manifest) && actualId === manifest;
+}
+
+function expectedLoadedImageId(value, identity, allowManifestDigest) {
+  const manifestDigest = identity ? identity.manifestDigest : undefined;
+  if (hasMismatchedDescriptor(value, manifestDigest)) return null;
+  const actualId = value && typeof value.Id === "string" ? value.Id : "";
+  if (identity && actualId === identity.configDigest) return identity.configDigest;
+  if (!matchesManifestDigest(actualId, identity, allowManifestDigest)) return null;
+  return value && value.Descriptor ? manifestDigest : null;
+}
+
+export function checkLoadedImage(value, identity, { allowManifestDigest = false } = {}) {
+  const actualId = typeof value?.Id === "string" ? value.Id : "";
+  const expectedId = expectedLoadedImageId(value, identity, allowManifestDigest);
+  if (expectedId === null) throw new Error("loaded image identity mismatch");
   const actual = {
-    id: value.Id,
-    os: value.Os,
-    architecture: value.Architecture,
-    process: processConfig(value.Config),
-    rootfs: value.RootFS,
+    id: actualId,
+    os: value?.Os,
+    architecture: value?.Architecture,
+    process: processConfig(value?.Config),
+    rootfs: value?.RootFS,
   };
   const expected = {
-    id: identity.configDigest,
+    id: expectedId,
     os: "linux",
     architecture: "amd64",
     process: productionProcess,
@@ -133,7 +204,9 @@ export function checkLoadedImage(value, identity) {
   };
   if (!isDeepStrictEqual(actual, expected)) throw new Error("loaded image identity mismatch");
 }
-export const emptyAssets = { "/web": "ro,noexec,nosuid,nodev,size=1m,mode=0555" };
+export const emptyAssets = {
+  "/web": "ro,noexec,nosuid,nodev,size=1m,mode=0555",
+};
 function hostConfig(h) {
   return {
     network: h?.NetworkMode,
@@ -144,7 +217,13 @@ function hostConfig(h) {
     tmpfs: h?.Tmpfs ?? {},
   };
 }
-export function checkContainer(value, identity, owner, missingAssets) {
+export function checkContainer(
+  value,
+  identity,
+  owner,
+  missingAssets,
+  expectedImageId = identity.configDigest,
+) {
   const actual = {
     id: value.Id,
     name: value.Name,
@@ -159,7 +238,7 @@ export function checkContainer(value, identity, owner, missingAssets) {
   const expected = {
     id: owner.cid,
     name: "/" + owner.name,
-    image: identity.configDigest,
+    image: expectedImageId,
     owner: owner.label,
     process: productionProcess,
     network: "host",

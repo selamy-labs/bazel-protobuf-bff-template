@@ -39,7 +39,8 @@
     "group": "${{ github.workflow }}-${{ github.ref }}"
   },
   "runs_on": [
-    "ubuntu-24.04"
+    "sengi-basic-2-ubuntu-2404",
+    "sengi-basic-4-ubuntu-2404"
   ],
   "max_timeout_minutes": 45,
   "runs": [

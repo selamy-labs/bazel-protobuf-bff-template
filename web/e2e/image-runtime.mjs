@@ -19,6 +19,7 @@ import {
   checkLoadedImage,
   checkRuntimeReceipt,
   emptyAssets,
+  loadedImageCandidates,
   reconcileOwnedContainers,
   resolveLocalDockerHost,
 } from "./runtime-contract.mjs";
@@ -35,6 +36,33 @@ async function freePort() {
     server.close((error) => (error ? reject(error) : resolve())),
   );
   return port;
+}
+function isNoSuchImage(error) {
+  return /No such image/i.test(`${error?.message ?? ""}\n${error?.stderr ?? ""}`);
+}
+
+async function tryInspectCandidate(docker, ref, identity) {
+  let raw;
+  try {
+    raw = await docker("image", "inspect", ref);
+  } catch (error) {
+    if (isNoSuchImage(error)) return null;
+    throw error;
+  }
+  const [image] = JSON.parse(raw);
+  checkLoadedImage(image, identity, {
+    allowManifestDigest: ref !== identity.configDigest,
+  });
+  return image;
+}
+
+async function inspectLoadedImage({ docker, identity, loadOutput }) {
+  const candidates = loadedImageCandidates(identity, loadOutput);
+  for (const ref of candidates) {
+    const image = await tryInspectCandidate(docker, ref, identity);
+    if (image) return image;
+  }
+  throw new Error(`loaded image not inspectable via candidates [${candidates.join(", ")}]`);
 }
 async function digestFile(file) {
   const hash = createHash("sha256");
@@ -60,7 +88,10 @@ async function checkArchive(archive, identity, env) {
     identity.configDigest,
     "archive/source configuration binding",
   );
-  assert.deepEqual(JSON.parse(config).rootfs, { type: "layers", diff_ids: identity.diffIDs });
+  assert.deepEqual(JSON.parse(config).rootfs, {
+    type: "layers",
+    diff_ids: identity.diffIDs,
+  });
   assert.equal(manifests[0].Layers.length, identity.diffIDs.length, "archive layers");
 }
 function containerEnvironment({
@@ -115,7 +146,11 @@ export async function openImageRuntime() {
   const runId = randomUUID();
   const owned = new Set();
   // Closed subprocess environment: no ambient Docker contexts, registry credentials or cloud tokens.
-  const env = { PATH: process.env.PATH, HOME: privateConfig, DOCKER_CONFIG: privateConfig };
+  const env = {
+    PATH: process.env.PATH,
+    HOME: privateConfig,
+    DOCKER_CONFIG: privateConfig,
+  };
   const docker = async (...args) => {
     const result = await execute("docker", [`--host=${dockerHost}`, ...args], {
       env,
@@ -126,18 +161,16 @@ export async function openImageRuntime() {
   };
   const save = async (name, value) =>
     writeFile(path.join(outputs, name), JSON.stringify(value, null, 2) + "\n");
-  let daemon;
+  let daemon, containerImageId;
   try {
     await checkArchive(archive, identity, env);
     const version = JSON.parse(await docker("version", "--format={{json .}}"));
     daemon = checkDaemonVersion(version);
     const archiveDigest = await digestFile(archive);
-    await writeFile(
-      path.join(outputs, "load.log"),
-      await docker("image", "load", "--input", archive),
-    );
-    const [image] = JSON.parse(await docker("image", "inspect", identity.configDigest));
-    checkLoadedImage(image, identity);
+    const loadOutput = await docker("image", "load", "--input", archive);
+    await writeFile(path.join(outputs, "load.log"), loadOutput);
+    const image = await inspectLoadedImage({ docker, identity, loadOutput });
+    containerImageId = image.Id;
     await save("image-identity.json", {
       revision,
       sourceTree,
@@ -194,14 +227,14 @@ export async function openImageRuntime() {
       missingVerifier,
     });
     for (const [key, value] of Object.entries(values)) arguments_.push("--env", key + "=" + value);
-    arguments_.push(identity.configDigest);
+    arguments_.push(containerImageId);
     owner.cid = (await docker(...arguments_)).trim();
     assert.match(owner.cid, /^[a-f0-9]{64}$/, "created container ID");
     owned.add(owner.cid);
     const inspect = async () => JSON.parse(await docker("container", "inspect", owner.cid))[0];
     const checked = async () => {
       const value = await inspect();
-      checkContainer(value, identity, owner, missingAssets);
+      checkContainer(value, identity, owner, missingAssets, containerImageId);
       return value;
     };
     async function close() {
@@ -274,7 +307,11 @@ export async function openImageRuntime() {
   }
   async function closeRuntime() {
     try {
-      const { remaining } = await reconcileOwnedContainers({ docker, owned, runId });
+      const { remaining } = await reconcileOwnedContainers({
+        docker,
+        owned,
+        runId,
+      });
       const terminal = {
         schemaVersion: 1,
         revision,

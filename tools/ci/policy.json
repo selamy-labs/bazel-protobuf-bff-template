@@ -30,7 +30,7 @@
     "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
     "group": "${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}"
   },
-  "runs_on": ["ubuntu-24.04"],
+  "runs_on": ["sengi-basic-2-ubuntu-2404", "sengi-basic-4-ubuntu-2404"],
   "max_timeout_minutes": 45,
   "required_jobs": ["build-test", "e2e", "policy"],
   "aux_jobs": ["prek"],

@@ -7,7 +7,7 @@ verify_writes_packages	.jobs.verify.permissions = {"contents": "read", "packages
 publish_id_token	.jobs.publish.permissions["id-token"] = "write"	declared permissions
 publish_without_verify	.jobs.publish.needs = []	declared needs
 verify_published_skips_publish	.jobs["verify-published"].needs = ["verify"]	declared needs
-extra_job	.jobs.cache = {"name": "cache", "runs-on": "ubuntu-24.04", "timeout-minutes": 5, "steps": [{"name": "x", "run": "true"}]}	declared publishing jobs
+extra_job	.jobs.cache = {"name": "cache", "runs-on": "sengi-basic-2-ubuntu-2404", "timeout-minutes": 5, "steps": [{"name": "x", "run": "true"}]}	declared publishing jobs
 cache_action	.jobs.publish.steps += [{"name": "Cache", "uses": "actions/cache@0123456789abcdef0123456789abcdef01234567"}]	uses
 unpinned_checkout	(.jobs.publish.steps[] | select(.uses // "" | test("^actions/checkout@"))).uses = "actions/checkout@v7"	uses
 checkout_persists_credentials	(.jobs.publish.steps[] | select(.uses // "" | test("^actions/checkout@"))).with["persist-credentials"] = true	persist-credentials
@@ -17,6 +17,7 @@ publish_env_token_elsewhere	(.jobs.publish.steps[] | select(.name == "Publish by
 conditional_job	.jobs.publish.if = "always()"	not permitted
 reusable_job	.jobs.publish = {"uses": "example/repo/.github/workflows/x.yml@0123456789abcdef0123456789abcdef01234567"}	uses
 larger_runner	.jobs.publish["runs-on"] = "ubuntu-24.04-16core"	permitted runner
+hosted_runner	.jobs.verify["runs-on"] = "ubuntu-24.04"	permitted runner
 workflow_write_permissions	.permissions.packages = "write"	permissions
 verify_body_replaced	(.jobs.verify.steps[] | select(.name == "Verify at the tagged revision with the declared base")).run = "echo verified"	run body
 prepare_gets_github_token	(.jobs.verify.steps[] | select(.name == "Prepare and witness the release artifacts without credentials")).env.GITHUB_TOKEN = "${{ github.token }}"	env

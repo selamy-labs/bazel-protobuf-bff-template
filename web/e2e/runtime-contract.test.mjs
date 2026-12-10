@@ -7,15 +7,22 @@ import {
   checkLoadedImage,
   checkReady,
   checkRuntimeReceipt,
+  loadedImageCandidates,
+  parseLoadedImageRef,
   reconcileOwnedContainers,
   resolveLocalDockerHost,
 } from "./runtime-contract.mjs";
 
 const identity = {
+  manifestDigest: "sha256:" + "e".repeat(64),
   configDigest: "sha256:" + "a".repeat(64),
   diffIDs: ["sha256:" + "b".repeat(64)],
 };
-const owner = { name: "bff-image-runtime-fixture", label: "owned-fixture", cid: "c".repeat(64) };
+const owner = {
+  name: "bff-image-runtime-fixture",
+  label: "owned-fixture",
+  cid: "c".repeat(64),
+};
 function image() {
   return {
     Id: identity.configDigest,
@@ -139,7 +146,12 @@ test("the missing-assets control permits only its declared empty tmpfs", () => {
   assert.throws(() => checkContainer(v, identity, owner, true), /container runtime contract/);
 });
 test("actual ready address must match PORT on all interfaces", () => {
-  const v = { event: "ready", addr: "[::]:17421", mode: "production", identity: "verified" };
+  const v = {
+    event: "ready",
+    addr: "[::]:17421",
+    mode: "production",
+    identity: "verified",
+  };
   checkReady(v, 17421);
   for (const addr of ["127.0.0.1:17421", "[::]:17422", "0.0.0.0:8080"]) {
     assert.throws(() => checkReady({ ...v, addr }, 17421), /PORT listener mismatch/);
@@ -179,7 +191,10 @@ test("checkDaemonVersion accepts supported Docker Engine APIs and refuses unavai
     assert.throws(() => checkDaemonVersion(unavailable), /daemon unavailable/);
   }
   assert.throws(
-    () => checkDaemonVersion({ Server: { Version: "19.03.0", ApiVersion: "1.40" } }),
+    () =>
+      checkDaemonVersion({
+        Server: { Version: "19.03.0", ApiVersion: "1.40" },
+      }),
     /incompatible docker daemon API version/,
   );
 });
@@ -322,4 +337,88 @@ test("reconcileOwnedContainers refuses to stop or remove a foreign-labeled conta
     calls.some((c) => c[1] === "stop" || c[1] === "rm"),
     false,
   );
+});
+
+test("parseLoadedImageRef accepts single Loaded image or ID line and refuses empty or multi-image output", () => {
+  assert.equal(
+    parseLoadedImageRef("Loaded image: bff-template/bff:local\n"),
+    "bff-template/bff:local",
+  );
+  const manifestDigest = "sha256:" + "e".repeat(64);
+  assert.equal(parseLoadedImageRef(`Loaded image ID: ${manifestDigest}\n`), manifestDigest);
+  for (const bad of ["", "unrelated output", "Loaded image: first:1\nLoaded image: second:2\n"]) {
+    assert.throws(() => parseLoadedImageRef(bad), /exactly one loaded image/);
+  }
+});
+
+test("containerd image-store readbacks bind to manifestDigest + Descriptor and reject foreign digests", () => {
+  const manifestDigest = identity.manifestDigest;
+  const loaded = {
+    ...image(),
+    Id: manifestDigest,
+    Descriptor: { digest: manifestDigest },
+  };
+  checkLoadedImage(loaded, identity, { allowManifestDigest: true });
+  const c = { ...container(), Image: manifestDigest };
+  checkContainer(c, identity, owner, false, manifestDigest);
+
+  assert.throws(() => checkLoadedImage(loaded, identity), /loaded image identity/);
+  assert.throws(
+    () =>
+      checkLoadedImage({ ...loaded, Id: "sha256:" + "f".repeat(64) }, identity, {
+        allowManifestDigest: true,
+      }),
+    /loaded image identity/,
+  );
+  assert.throws(
+    () =>
+      checkLoadedImage({ ...image(), Id: manifestDigest }, identity, { allowManifestDigest: true }),
+    /loaded image identity/,
+  );
+  assert.throws(
+    () =>
+      checkLoadedImage(
+        { ...loaded, Descriptor: { digest: "sha256:" + "9".repeat(64) } },
+        identity,
+        { allowManifestDigest: true },
+      ),
+    /loaded image identity/,
+  );
+  assert.throws(
+    () =>
+      checkLoadedImage({ ...loaded, Id: "not-a-digest" }, identity, {
+        allowManifestDigest: true,
+      }),
+    /loaded image identity/,
+  );
+  assert.throws(
+    () =>
+      checkLoadedImage({ ...loaded, RootFS: { Type: "layers", Layers: [] } }, identity, {
+        allowManifestDigest: true,
+      }),
+    /loaded image identity/,
+  );
+  assert.throws(
+    () => checkContainer(container(), identity, owner, false, manifestDigest),
+    /container runtime contract/,
+  );
+});
+
+test("loadedImageCandidates orders configDigest, manifestDigest, loadedRef, and docker.io alias for unprefixed repo tags", () => {
+  const manifestDigest = identity.manifestDigest;
+  assert.deepEqual(loadedImageCandidates(identity, "Loaded image: bff-template/bff:local\n"), [
+    identity.configDigest,
+    manifestDigest,
+    "bff-template/bff:local",
+    "docker.io/bff-template/bff:local",
+  ]);
+  assert.deepEqual(loadedImageCandidates(identity, `Loaded image ID: ${manifestDigest}\n`), [
+    identity.configDigest,
+    manifestDigest,
+  ]);
+  assert.deepEqual(loadedImageCandidates(identity, "Loaded image: ghcr.io/example/app:v1\n"), [
+    identity.configDigest,
+    manifestDigest,
+    "ghcr.io/example/app:v1",
+  ]);
 });

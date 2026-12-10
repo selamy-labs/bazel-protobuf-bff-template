@@ -170,7 +170,8 @@ The canonical `tools/checks/image_runtime.sh` command runs a test-only Playwrigh
 Bazel's test namespace on the authorized disposable Linux CI host. It loads the actual rules_img
 archive after checking its embedded configuration against the closed source OCI layout, records
 archive/configuration/manifest/root-filesystem identities, then inspects the loaded immutable
-configuration ID. Each container runs that ID with the image's own non-root entrypoint, packaged
+image by configuration ID (`configDigest` on classic graphdriver) or manifest digest (`manifestDigest`
+bound to `Descriptor.digest` on containerd image stores). Each container runs that verified ID with the image's own non-root entrypoint, packaged
 assets, injected `PORT`, a read-only root, all capabilities dropped and no new privileges. Host
 binds and volumes are refused by readback. The external local signed issuer and a local discard
 OTLP receiver remain outside the image; that receiver permits normal drain but proves no collector
