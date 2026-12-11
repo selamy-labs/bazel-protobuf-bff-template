@@ -115,6 +115,7 @@ summary_stub "$tree/tools/checks/unused_targets.sh" unused-targets "unused-targe
 summary_stub "$tree/tools/checks/deadcode_go.sh" deadcode-go "deadcode-go 1 files (1 packages across 1 modules); 0 findings"
 summary_stub "$tree/tools/checks/deadcode_ts.sh" deadcode-ts "deadcode-ts 1 files; 0 findings"
 summary_stub "$tree/tools/checks/deadcode_py.sh" deadcode-py "deadcode-py 1 files; 0 findings"
+summary_stub "$tree/tools/checks/prod_parity.sh" prod-parity "prod-parity 1 files checked; 1 production files scanned; 0 violations"
 stub "$tree/tools/policy/lock_fixture.sh" toolchain-fixtures
 stub "$tree/tools/hooks/e2e.sh" hook-e2e
 stub "$tree/tools/speckit/bootstrap.sh" speckit-provenance

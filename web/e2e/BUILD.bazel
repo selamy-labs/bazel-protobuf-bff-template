@@ -297,6 +297,32 @@ playwright.playwright_test(
     },
 )
 
+# Browser production-parity witness: zero environment pills/banners and identical frames across dev/prod configs.
+playwright.playwright_test(
+    name = "prod_parity_e2e_test",
+    size = "medium",
+    args = [
+        "test",
+        "--config",
+        "web/e2e/playwright.config.mjs",
+        "prod-parity.spec.mjs",
+    ],
+    data = BROWSER_DATA + [
+        "issuer.mjs",
+        "playwright.config.mjs",
+        "prod-parity.spec.mjs",
+        "stack.mjs",
+        "//:node_modules/@playwright/test",
+        "//bff/cmd/bff",
+        "//web/app:dist",
+        "//web/serve:serve_lib",
+    ],
+    env = BROWSER_ENV | {
+        "BFF_PRODUCTION": "$(rootpath //bff/cmd/bff)",
+        "WEB_DIST_PRODUCTION": "$(rootpath //web/app:dist)",
+    },
+)
+
 js_test(
     name = "image_identity_test",
     size = "small",

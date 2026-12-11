@@ -570,3 +570,11 @@ py_test(
     ],
     main = "tools/checks/cited_paths_test.py",
 )
+
+sh_test(
+    name = "prod_parity_test",
+    size = "small",
+    srcs = ["tools/checks/prod_parity_test.sh"],
+    args = ["$(rootpath tools/checks/prod_parity.sh)"],
+    data = ["tools/checks/prod_parity.sh"],
+)
