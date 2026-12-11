@@ -257,7 +257,11 @@ js_test(
 
 js_library(
     name = "lint_srcs",
-    srcs = glob(["*.mjs"]),
+    srcs = glob([
+        "*.mjs",
+        "stories/*.mjs",
+        "stories/controls/*.mjs",
+    ]),
     visibility = ["//web/lint:__pkg__"],
 )
 
@@ -486,4 +490,141 @@ js_binary(
     },
     no_copy_to_bin = ["//clients/python/notes_cli:main.py"],
     visibility = ["//visibility:public"],
+)
+
+# Shared positive and negative Connect cases run against both implementations.
+js_test(
+    name = "connect_conformance_test",
+    size = "medium",
+    data = CONNECT_FAKE_DATA + [
+        "issuer.mjs",
+        "stack.mjs",
+        "//:node_modules/@connectrpc/connect-web",
+        "//bff/cmd/bff-dev",
+        "//web/app:dist_dev",
+        "//web/client",
+        "//web/serve:serve_lib",
+    ],
+    entry_point = "connect-conformance.test.mjs",
+    env = {
+        "BFF_BIN": "$(rootpath //bff/cmd/bff-dev)",
+        "WEB_DIST": "$(rootpath //web/app:dist_dev)",
+    },
+)
+
+# The story registry and its gate's inputs, copied into this package: a js_test carries only output-tree files
+# from another package.
+genrule(
+    name = "story_registry_inputs",
+    testonly = True,
+    srcs = [
+        "//:.github/workflows/ci.yml",
+        "//:specs/story-matrix.json",
+        "//:tools/checks/required_tests.txt",
+    ],
+    outs = [
+        "story-registry/ci.yml",
+        "story-registry/story-matrix.json",
+        "story-registry/required_tests.txt",
+    ],
+    cmd = """cp $(execpath //:.github/workflows/ci.yml) $(execpath story-registry/ci.yml)
+cp $(execpath //:specs/story-matrix.json) $(execpath story-registry/story-matrix.json)
+cp $(execpath //:tools/checks/required_tests.txt) $(execpath story-registry/required_tests.txt)""",
+)
+
+STORY_SOURCES = [
+    "stories/backend.spec.mjs",
+    "stories/faults.spec.mjs",
+    "stories/persistence.spec.mjs",
+    "stories/privacy.spec.mjs",
+    "stories/signin.spec.mjs",
+]
+
+# The static half of the story registry gate (Row 135): the matrix against the story sources, the required tests
+# and CI, both ways; skipped, fixme, focused, orphaned, unexecuted and empty stories refused.
+js_test(
+    name = "story_registry_test",
+    size = "small",
+    args = ["--test"],
+    data = STORY_SOURCES + [
+        "stories/harness-evidence.mjs",
+        "stories/registry.mjs",
+        "story-registry/ci.yml",
+        "story-registry/required_tests.txt",
+        "story-registry/story-matrix.json",
+    ],
+    entry_point = "stories/registry.test.mjs",
+    env = {
+        "CI_WORKFLOW": "$(rootpath story-registry/ci.yml)",
+        "REQUIRED_TESTS": "$(rootpath story-registry/required_tests.txt)",
+        "STORY_MATRIX": "$(rootpath story-registry/story-matrix.json)",
+    },
+)
+
+# The interactive story suite (Row 135): every story at 1440x900 and 375x812 against real servers: the production
+# bundle and server with the local issuer; the development bundle and server over its in-process stores; or the
+# development bundle and server with the fake Notes gRPC owner behind the server on its own loopback port. The
+# registry gate runs as a reporter on what executed: a story missing, skipped, empty, duplicated, orphaned or
+# without the harness's signed evidence fails the run.
+playwright.playwright_test(
+    name = "stories_e2e_test",
+    size = "large",
+    args = [
+        "test",
+        "--config",
+        "web/e2e/playwright.stories.config.mjs",
+    ],
+    data = BROWSER_DATA + STORY_SOURCES + [
+        "issuer.mjs",
+        "playwright.stories.config.mjs",
+        "same-origin-journey.mjs",
+        "stack.mjs",
+        "stories/gate-reporter.mjs",
+        "stories/harness.mjs",
+        "stories/harness-evidence.mjs",
+        "stories/registry.mjs",
+        "story-registry/story-matrix.json",
+        "//:node_modules/@playwright/test",
+        "//bff/cmd/bff",
+        "//bff/cmd/bff-dev",
+        "//bff/testing/grpcstore/cmd:fake-notes-grpc",
+        "//web/app:dist",
+        "//web/app:dist_dev",
+        "//web/serve:serve_lib",
+    ],
+    env = BROWSER_ENV | {
+        "BFF_BIN": "$(rootpath //bff/cmd/bff-dev)",
+        "BFF_PRODUCTION": "$(rootpath //bff/cmd/bff)",
+        "GRPC_OWNER_BIN": "$(rootpath //bff/testing/grpcstore/cmd:fake-notes-grpc)",
+        "STORY_MATRIX": "$(rootpath story-registry/story-matrix.json)",
+        "WEB_DIST": "$(rootpath //web/app:dist_dev)",
+        "WEB_DIST_PRODUCTION": "$(rootpath //web/app:dist)",
+    },
+)
+
+# The registry gate's execution-level controls (Row 135): a real Playwright run, through the real harness and gate
+# reporter, of an honest story (accepted), a plain test that pushes its own checkpoint annotation (Playwright
+# passes it; the gate refuses it) and a story whose page throws after its last checkpoint (fails in the fixture's
+# final check, after the pages are drained and closed).
+js_test(
+    name = "story_controls_test",
+    size = "medium",
+    data = BROWSER_DATA + [
+        "issuer.mjs",
+        "same-origin-journey.mjs",
+        "stack.mjs",
+        "stories/controls/controls.config.mjs",
+        "stories/controls/forged.control.mjs",
+        "stories/controls/honest.control.mjs",
+        "stories/controls/late-error.control.mjs",
+        "stories/controls/page-server.mjs",
+        "stories/gate-reporter.mjs",
+        "stories/harness.mjs",
+        "stories/harness-evidence.mjs",
+        "stories/registry.mjs",
+        "//:node_modules/@playwright/test",
+        "//web/serve:serve_lib",
+    ],
+    entry_point = "stories/controls/controls.test.mjs",
+    env = BROWSER_ENV,
 )

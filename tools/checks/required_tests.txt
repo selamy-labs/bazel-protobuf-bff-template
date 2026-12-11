@@ -48,6 +48,10 @@
 //web/e2e:signin_e2e_test e2e
 //web/e2e:same_origin_e2e_test e2e
 //web/e2e:connect_fake_test e2e
+//web/e2e:connect_conformance_test e2e
+//web/e2e:story_registry_test e2e
+//web/e2e:stories_e2e_test e2e
+//web/e2e:story_controls_test e2e
 //web/e2e:video_evidence_test e2e
 //web/lint:eslint_test build-test
 //web/lint:eslint_witness_test build-test
