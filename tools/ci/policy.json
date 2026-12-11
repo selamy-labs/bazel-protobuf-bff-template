@@ -15,7 +15,7 @@
         "name": "verify-receipt-${{ github.job }}-${{ github.run_attempt }}",
         "path": "${{ steps.artifact.outputs.artifact_path }}",
         "include-hidden-files": true,
-        "retention-days": 14
+        "retention-days": 3
       }
     }
   },

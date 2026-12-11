@@ -23,7 +23,7 @@
         "include-hidden-files": true,
         "name": "verify-receipt-${{ github.job }}-${{ github.run_attempt }}",
         "path": ".verify",
-        "retention-days": 14
+        "retention-days": 3
       }
     }
   },
