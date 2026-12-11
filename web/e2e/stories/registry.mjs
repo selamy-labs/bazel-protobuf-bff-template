@@ -6,7 +6,7 @@
 // checkMatrix is the static half, over the matrix and the story sources; checkExecution is the execution half,
 // over what the story run actually did. Each returns a list of problems; an empty list is a pass.
 
-import { EVIDENCE, verifyEvidence } from "./harness-evidence.mjs";
+import { analyzeStory, analyzeStoryTree } from "./story-source.mjs";
 
 /** The two viewports every story runs at, by project name. */
 export const VIEWPORT_SIZES = {
@@ -17,34 +17,10 @@ export const VIEWPORTS = Object.keys(VIEWPORT_SIZES);
 const SPECS = ["001", "004", "005", "009", "012", "013"];
 const LAYERS = ["browser", "transport", "image", "nfr"];
 
-const FORBIDDEN = [
-  [/\.(skip|fixme|only|fail)\s*\(/, "skipped, fixme, focused or expected-to-fail test"],
-  [/\.describe\.(skip|fixme|only)\b/, "skipped or focused describe"],
-  [/\btest\.slow\s*\(/, "slowed test"],
-  // A story's identity is its file and title; a describe block would hide it from the matrix.
-  [/\.describe\b/, "describe block"],
-  // Checkpoint evidence comes from the harness alone (harness-evidence.mjs).
-  [/\bannotations\b|\.attach\s*\(|\btest\.info\b|\btestInfo\b/, "touches the test's own metadata"],
-  [/STORY_GATE|harness-evidence|node:crypto|createHmac/, "reaches for the evidence key or signer"],
-  [/from\s*["']@playwright\/test["']/, "imports Playwright directly instead of the harness"],
-];
-
-/** A story source must take its test from the harness, so the journeys fixture and checkpoints are the harness's. */
-const HARNESS_IMPORT = /import\s*\{[^}]*\btest\b[^}]*\}\s*from\s*["']\.\/harness\.mjs["']/;
-
 const key = (file, title) => `${file} :: ${title}`;
 
-/** The stories a source declares: every call of a story test with a literal title, and the fixtures it takes. */
-function declaredStories(source) {
-  const stories = [];
-  const call = /\b(?:test|extended)\(\s*"((?:[^"\\]|\\.)*)"\s*,\s*(?:async\s*)?\(\s*(\{[^}]*\})?/g;
-  for (const match of source.matchAll(call)) {
-    stories.push({ title: match[1], fixtures: match[2] ?? "" });
-  }
-  return stories;
-}
-
-const declaredTitles = (source) => declaredStories(source).map((story) => story.title);
+const declaredTitles = (source) =>
+  analyzeStory("story.spec.mjs", source).stories.map((story) => story.title);
 
 /** The active browser witnesses, by "file :: title". */
 export function browserWitnesses(matrix) {
@@ -134,29 +110,17 @@ function checkClause(clause, ids, context) {
   return problems;
 }
 
-function checkStory(file, source, named) {
-  const problems = FORBIDDEN.filter(([pattern]) => pattern.test(source)).map(
-    ([, what]) => `${file}: ${what}`,
-  );
-  if (!HARNESS_IMPORT.test(source)) {
-    problems.push(`${file}: does not take its test from ./harness.mjs`);
-  }
-  const stories = declaredStories(source);
-  if (stories.length === 0) {
-    problems.push(`${file}: declares no story`);
-  }
+function checkStory(file, source, named, read) {
+  const analysis = analyzeStory(file, source);
+  const problems = analyzeStoryTree(file, read);
   const titles = new Set();
-  for (const { title, fixtures } of stories) {
-    if (titles.has(title)) {
-      problems.push(`${file}: declares "${title}" twice`);
-    }
+  for (const { title, fixtures } of analysis.stories) {
+    if (titles.has(title)) problems.push(`${file}: declares "${title}" twice`);
     titles.add(title);
-    if (!/\bjourneys\b/.test(fixtures)) {
+    if (!fixtures.includes("journeys"))
       problems.push(`${file}: "${title}" does not open its pages through the journeys fixture`);
-    }
-    if (!named.has(key(file, title))) {
+    if (!named.has(key(file, title)))
       problems.push(`orphaned story: ${key(file, title)} is not in the matrix`);
-    }
   }
   return problems;
 }
@@ -179,7 +143,7 @@ export function checkMatrix(matrix, context) {
   }
   const named = browserWitnesses(matrix);
   for (const [file, source] of Object.entries(context.stories)) {
-    problems.push(...checkStory(file, source, named));
+    problems.push(...checkStory(file, source, named, (name) => context.stories[name]));
   }
   return problems;
 }
@@ -217,42 +181,42 @@ function resultProblems(where, results) {
   return problems;
 }
 
-/**
- * What the harness proved about one result, from its signed evidence (harness-evidence.mjs): how many checkpoints
- * the harness itself recorded, whether the journeys fixture closed cleanly, and anything that claims to be
- * evidence but was not signed by the harness for this test, viewport and attempt.
- */
-function evidenceProblems(where, test, result, gateKey) {
+function evidenceProblems(where, test, result, ledger) {
   const problems = [];
-  const annotations = annotationsOf(test, result);
-  if (annotations.some((a) => a.type === "checkpoint")) {
-    problems.push(
-      `${where}: a bare checkpoint annotation is not evidence; only the harness records one`,
-    );
+  if (annotationsOf(test, result).some((a) => ["checkpoint", "story-evidence"].includes(a.type))) {
+    problems.push(`${where}: forged or misplaced story evidence`);
   }
-  const records = [];
-  for (const annotation of annotations.filter((a) => a.type === EVIDENCE)) {
-    const record = verifyEvidence(gateKey, annotation.description, {
-      testId: test.id,
-      project: test.project,
-      retry: result.retry ?? 0,
-    });
-    if (record === null) {
-      problems.push(`${where}: forged or misplaced story evidence`);
-    } else {
-      records.push(record);
-    }
-  }
+  const records = ledger.filter((r) => r.testId === test.id && r.retry === (result.retry ?? 0));
   const checkpoints = records.filter((r) => r.kind === "checkpoint");
   const closed = records.filter((r) => r.kind === "closed");
-  if (checkpoints.length === 0) {
-    problems.push(`${where}: empty: no checkpointScreen ran`);
+  const steps = result.steps ?? [];
+  for (const [index, record] of checkpoints.entries()) {
+    const step = steps.find(
+      (s) =>
+        s.title === `story checkpoint ${index + 1}: ${record.label}` &&
+        s.start <= record.at &&
+        record.at <= s.end &&
+        s.browser &&
+        !s.error,
+    );
+    if (record.seq !== index + 1 || !step || !record.url)
+      problems.push(`${where}: forged or misplaced story evidence`);
   }
-  if (closed.length !== 1) {
+  if (!checkpoints.length) problems.push(`${where}: empty: no checkpointScreen ran`);
+  if (
+    closed.length !== 1 ||
+    !steps.some(
+      (s) =>
+        s.title === "story teardown" &&
+        s.start <= closed[0]?.at &&
+        closed[0]?.at <= s.end &&
+        !s.error,
+    )
+  ) {
     problems.push(
       `${where}: did not run through the journeys fixture, or its teardown did not finish clean`,
     );
-  } else if (closed[0].checkpoints !== checkpoints.length) {
+  } else if (closed[0].checkpoints !== checkpoints.length || closed[0].journeys < 1) {
     problems.push(
       `${where}: the journeys fixture counted ${closed[0].checkpoints} checkpoints, the evidence ${checkpoints.length}`,
     );
@@ -261,7 +225,7 @@ function evidenceProblems(where, test, result, gateKey) {
 }
 
 // What is wrong with one execution record of one registered story at one viewport.
-function executionProblems(where, test, gateKey) {
+function executionProblems(where, test, ledger) {
   const results = test.results ?? [];
   const problems = [];
   if (test.expectedStatus !== "passed") {
@@ -276,7 +240,7 @@ function executionProblems(where, test, gateKey) {
   problems.push(...resultProblems(where, results));
   const last = results.at(-1);
   if (last !== undefined) {
-    problems.push(...evidenceProblems(where, test, last, gateKey));
+    problems.push(...evidenceProblems(where, test, last, ledger));
   }
   return problems;
 }
@@ -285,15 +249,14 @@ function executionProblems(where, test, gateKey) {
  * The execution half. tests: what ran, one entry per test and project:
  * { id, file, suitePath: [describe titles], title, project, expectedStatus, annotations: [{type, description}],
  *   results: [{retry, status, duration, annotations}] }.
- * gateKey: the run's evidence key (harness-evidence.mjs); evidence the harness did not sign with it is refused.
+ * ledger: records received by the runner's witness during this run.
  * Every record is checked on its own: two records of one story at one viewport are a duplicate, and neither
  * hides the other.
  */
-export function checkExecution(matrix, tests, gateKey) {
+export function checkExecution(matrix, tests, ledger) {
   const problems = [];
-  if (!nonEmpty(gateKey)) {
-    return ["the run has no evidence key; run the story suite through its config"];
-  }
+  if (!Array.isArray(ledger)) return ["the run has no witness ledger"];
+  if (ledger.some((r) => r.kind === "malformed")) problems.push("malformed witness record");
   const named = browserWitnesses(matrix);
   const ran = new Map(); // execution id -> [records]
   for (const test of tests) {
@@ -316,11 +279,7 @@ export function checkExecution(matrix, tests, gateKey) {
     }
     records.forEach((record, index) =>
       problems.push(
-        ...executionProblems(
-          records.length > 1 ? `${where} #${index + 1}` : where,
-          record,
-          gateKey,
-        ),
+        ...executionProblems(records.length > 1 ? `${where} #${index + 1}` : where, record, ledger),
       ),
     );
   }

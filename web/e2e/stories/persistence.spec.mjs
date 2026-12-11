@@ -1,22 +1,15 @@
 // Story: a note kept in the local store outlives a server restart (specs/story-matrix.json). The development
 // bundle and server over --store=local; after the restart, a fresh browser must identify again before the server
 // answers, and the owner reads the note back from it while another identity is refused.
-import { mkdtemp } from "node:fs/promises";
-import path from "node:path";
-
-import { startStack } from "../stack.mjs";
-import { checkpointScreen, createNote, expect, expectFailure, openNote, test } from "./harness.mjs";
-
-const extended = test.extend({
-  stack: async ({}, use) => {
-    const dir = await mkdtemp(
-      path.join(process.env.TEST_TMPDIR ?? process.env.TMPDIR ?? "/tmp", "store-"),
-    );
-    const stack = await startStack("/", { store: ["--store=local", `--data-dir=${dir}`] });
-    await use(stack);
-    await stack.stop();
-  },
-});
+import {
+  checkpointScreen,
+  createNote,
+  expect,
+  expectFailure,
+  openNote,
+  startPersistentStack,
+  test,
+} from "./harness.mjs";
 
 const originsOf = (stack) => [stack.origin, new URL(stack.bffUrl).origin];
 
@@ -24,9 +17,11 @@ async function identify(page, subject) {
   await page.getByLabel(/Test identity/).fill(subject);
 }
 
-extended(
-  "a note survives a server restart and only its owner reads it back after identifying again",
-  async ({ journeys, stack }) => {
+test("a note survives a server restart and only its owner reads it back after identifying again", async ({
+  journeys,
+}) => {
+  const stack = await startPersistentStack();
+  try {
     const before = originsOf(stack);
     const writer = await journeys.open({ allowedOrigins: before, devIdentityControl: true });
     await writer.goto(stack.origin);
@@ -62,5 +57,7 @@ extended(
     await expect(reader.getByRole("heading", { name: "Garden" })).toBeVisible();
     await expect(reader.getByTestId("note-body")).toHaveText("Plant the tulips in October");
     await checkpointScreen(reader, after, "owner read back after restart");
-  },
-);
+  } finally {
+    await stack.stop();
+  }
+});

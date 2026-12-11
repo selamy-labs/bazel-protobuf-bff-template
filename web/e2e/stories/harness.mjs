@@ -5,19 +5,58 @@
 //
 // Every page a story opens is observed from before its first navigation: console errors, uncaught page errors,
 // every request's origin, failed requests and error responses. A story declares each failure it provokes, and
-// checkpointScreen, called at every material state, fails on anything else. Each checkpoint, and the journeys
-// fixture's clean close, is recorded as evidence signed for this test (harness-evidence.mjs); the registry gate
-// accepts nothing else as proof that a story checked its screens.
+// checkpointScreen, called at every material state, fails on anything else. Each checkpoint runs as a step of the
+// harness's own, drives the browser inside it, and is reported to the witness the gate reporter keeps in the runner
+// process (witness.mjs); so is the journeys fixture's clean close, inside a teardown step of its own. The registry
+// gate accepts a checkpoint only when the witness's record and the reporter's own view of that step agree. No key
+// or signer exists in a worker, and story sources can reach none of this (story-source.mjs).
 //
 // When a story ends, its observation window closes before the final verdict: the fixture waits until no request
 // is in flight and the pages have been quiet for QUIET_MS, closes every context, and only then checks everything
 // the pages reported, so an error that arrives after the last checkpoint still fails the story.
+import http from "node:http";
+import { mkdtemp } from "node:fs/promises";
+import os from "node:os";
+import { startStack } from "../stack.mjs";
 import path from "node:path";
 
 import { test as base, expect } from "@playwright/test";
 
 import { continueAs, leaveForIssuer } from "../same-origin-journey.mjs";
-import { EVIDENCE, gateKey, signEvidence } from "./harness-evidence.mjs";
+
+/** The witness's socket (witness.mjs WITNESS_SOCKET); the gate reporter sets it before any worker starts. */
+const WITNESS_SOCKET = "STORY_WITNESS_SOCKET";
+
+/** The title of the harness's step for a checkpoint, as the gate reads it back from the reporter. */
+const checkpointStep = (seq, where) => `story checkpoint ${seq}: ${where}`;
+/** The title of the journeys fixture's teardown step. */
+const TEARDOWN_STEP = "story teardown";
+
+/** Reports one record to the witness and waits until the runner has it. */
+function witness(record) {
+  const socketPath = process.env[WITNESS_SOCKET];
+  if (!socketPath) {
+    throw new Error(
+      `${WITNESS_SOCKET} is not set; run the stories through a config with the gate reporter`,
+    );
+  }
+  const body = JSON.stringify(record);
+  return new Promise((resolve, reject) => {
+    const request = http.request(
+      { socketPath, method: "POST", path: "/", headers: { "content-type": "application/json" } },
+      (response) => {
+        response.resume();
+        response.on("end", () =>
+          response.statusCode === 204
+            ? resolve()
+            : reject(new Error(`the witness refused a record: ${response.statusCode}`)),
+        );
+      },
+    );
+    request.on("error", reject);
+    request.end(body);
+  });
+}
 
 /** The smallest touch target a phone-sized viewport accepts, in CSS pixels (WCAG 2.5.5). */
 const MIN_TAP_TARGET = 44;
@@ -50,7 +89,7 @@ const QUIET_MS = 750;
 /** How long the fixture waits for in-flight requests to finish before it calls the story stuck. */
 const DRAIN_TIMEOUT_MS = 10000;
 
-const journeys = new WeakMap(); // page -> its observation
+const observed = new WeakMap(); // page -> its observation
 
 function observe(page, { allowedOrigins, devIdentityControl = false }, story) {
   if (page.url() !== "about:blank") {
@@ -110,12 +149,12 @@ function observe(page, { allowedOrigins, devIdentityControl = false }, story) {
       });
     }
   });
-  journeys.set(page, journey);
+  observed.set(page, journey);
   return journey;
 }
 
 function journeyOf(page) {
-  const journey = journeys.get(page);
+  const journey = observed.get(page);
   if (journey === undefined) {
     throw new Error("this page is not a story page: open it through the journeys fixture");
   }
@@ -213,6 +252,19 @@ export async function checkpointScreen(page, allowedOrigins, label, { surface = 
   const journey = journeyOf(page);
   const info = test.info();
   const where = `${label} @ ${info.project.name}`;
+  const seq = journey.story.checkpoints + 1;
+  await test.step(checkpointStep(seq, where), () =>
+    checkScreen(page, journey, info, allowedOrigins, { seq, where, surface }),
+  );
+  await keepFrame(page, info, seq, label);
+}
+
+async function checkScreen(page, journey, info, allowedOrigins, { seq, where, surface }) {
+  // Read from the browser itself, inside the step: the witness's record names the page the browser is on.
+  const url = await page.evaluate(() => window.location.href);
+  expect(new URL(url).origin, `${where}: the browser's own origin`).toBe(
+    new URL(page.url()).origin,
+  );
   for (const origin of allowedOrigins) {
     expect(
       journey.allowedOrigins.has(origin),
@@ -243,19 +295,15 @@ export async function checkpointScreen(page, allowedOrigins, label, { surface = 
     throw new Error(`unknown surface ${surface}`);
   }
   journey.checkpoints += 1;
-  journey.story.checkpoints += 1;
-  info.annotations.push({
-    type: EVIDENCE,
-    description: signEvidence(gateKey(), {
-      kind: "checkpoint",
-      testId: info.testId,
-      project: info.project.name,
-      retry: info.retry,
-      seq: journey.story.checkpoints,
-      label: where,
-    }),
+  journey.story.checkpoints = seq;
+  await witness({
+    kind: "checkpoint",
+    testId: info.testId,
+    retry: info.retry,
+    seq,
+    label: where,
+    url,
   });
-  await keepFrame(page, info, journey.story.checkpoints, label);
 }
 
 const slug = (text) =>
@@ -313,53 +361,55 @@ async function drain(page, journey) {
  * The story test. journeys.open(options) returns a new page in its own browser context (its own cookies and
  * storage, at the project's viewport), observed before its first navigation. When the test ends, every page is
  * drained and every context closed; then every journey must have reached a checkpoint, seen every failure it
- * declared, and nothing it did not. Only then does the fixture sign that the story closed clean.
+ * declared, and nothing it did not. Only then does the fixture report to the witness that the story closed clean.
  */
 export const test = base.extend({
   journeys: async ({ browser }, use, testInfo) => {
     const opened = [];
     const story = { checkpoints: 0 };
-    await use({
-      open: async (options) => {
-        const context = await browser.newContext(contextOptions(testInfo.project));
-        const page = await context.newPage();
-        const journey = observe(page, options, story);
-        opened.push({ context, page, journey });
-        return page;
-      },
-    });
-    const stuck = [];
-    try {
-      for (const { page, journey } of opened) {
-        stuck.push(...(await drain(page, journey)));
-      }
-    } finally {
-      for (const { context } of opened) {
-        await context.close();
-      }
-    }
-    // The window is closed: nothing below can be raced by a page.
-    expect(stuck, "requests that never finished").toEqual([]);
-    for (const { journey } of opened) {
-      expect(unexpected(journey), "unexpected errors or origins at the end").toEqual([]);
-      expect(journey.checkpoints, "a journey with no checkpoint").toBeGreaterThan(0);
-      const unseen = journey.expected.filter((e) => e.seen === 0);
-      expect(unseen, "declared failures that never happened").toEqual([]);
-    }
-    expect(opened.length, "a story with no journey").toBeGreaterThan(0);
-    testInfo.annotations.push({
-      type: EVIDENCE,
-      description: signEvidence(gateKey(), {
-        kind: "closed",
-        testId: testInfo.testId,
-        project: testInfo.project.name,
-        retry: testInfo.retry,
-        journeys: opened.length,
-        checkpoints: story.checkpoints,
+    await use(
+      Object.freeze({
+        open: async (options) => {
+          const context = await browser.newContext(contextOptions(testInfo.project));
+          const page = await context.newPage();
+          const journey = observe(page, options, story);
+          opened.push({ context, page, journey });
+          return page;
+        },
       }),
-    });
+    );
+    await test.step(TEARDOWN_STEP, () => closeJourneys(opened, story, testInfo));
   },
 });
+
+async function closeJourneys(opened, story, testInfo) {
+  const stuck = [];
+  try {
+    for (const { page, journey } of opened) {
+      stuck.push(...(await drain(page, journey)));
+    }
+  } finally {
+    for (const { context } of opened) {
+      await context.close();
+    }
+  }
+  // The window is closed: nothing below can be raced by a page.
+  expect(stuck, "requests that never finished").toEqual([]);
+  for (const { journey } of opened) {
+    expect(unexpected(journey), "unexpected errors or origins at the end").toEqual([]);
+    expect(journey.checkpoints, "a journey with no checkpoint").toBeGreaterThan(0);
+    const unseen = journey.expected.filter((e) => e.seen === 0);
+    expect(unseen, "declared failures that never happened").toEqual([]);
+  }
+  expect(opened.length, "a story with no journey").toBeGreaterThan(0);
+  await witness({
+    kind: "closed",
+    testId: testInfo.testId,
+    retry: testInfo.retry,
+    journeys: opened.length,
+    checkpoints: story.checkpoints,
+  });
+}
 
 export { expect };
 
@@ -383,4 +433,9 @@ export async function signIn(page, stack, origins, subject) {
   });
   await continueAs(page, stack, subject);
   await checkpointScreen(page, origins, `signed in as ${subject}`);
+}
+
+export async function startPersistentStack() {
+  const dir = await mkdtemp(path.join(process.env.TEST_TMPDIR ?? os.tmpdir(), "store-"));
+  return startStack("/", { store: ["--store=local", `--data-dir=${dir}`] });
 }

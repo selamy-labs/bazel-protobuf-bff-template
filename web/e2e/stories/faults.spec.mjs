@@ -4,21 +4,15 @@
 import { startStack } from "../stack.mjs";
 import { checkpointScreen, createNote, expect, expectFailure, test } from "./harness.mjs";
 
-const extended = test.extend({
-  stack: async ({}, use) => {
-    const stack = await startStack("/");
-    await use(stack);
-    await stack.stop();
-  },
-});
-
 async function identify(page, subject) {
   await page.getByLabel(/Test identity/).fill(subject);
 }
 
-extended(
-  "an unavailable store and an internal store error are reported without detail, and the page recovers",
-  async ({ journeys, stack }) => {
+test("an unavailable store and an internal store error are reported without detail, and the page recovers", async ({
+  journeys,
+}) => {
+  const stack = await startStack("/");
+  try {
     const origins = [stack.origin, new URL(stack.bffUrl).origin];
     const page = await journeys.open({ allowedOrigins: origins, devIdentityControl: true });
     await page.goto(stack.origin);
@@ -47,5 +41,7 @@ extended(
     await expect(page.getByRole("heading", { name: "Errands" })).toBeVisible();
     await expect(page.getByRole("alert")).toHaveCount(0);
     await checkpointScreen(page, origins, "recovered");
-  },
-);
+  } finally {
+    await stack.stop();
+  }
+});
