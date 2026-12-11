@@ -215,7 +215,7 @@ func TestTheLayerHoldsOnlyProductionRuntimeFiles(t *testing.T) {
 		}
 	}
 	slices.Sort(names)
-	if !slices.Equal(names, []string{"bff", "web", "web/index.html", "web/main.js"}) {
+	if !slices.Equal(names, []string{"bff", "web", "web/index.html", "web/main.js", "web/styles.css"}) {
 		t.Fatalf("runtime layer holds %q, want only server and built UI", names)
 	}
 }

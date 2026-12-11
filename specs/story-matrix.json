@@ -1,0 +1,495 @@
+{
+  "schema_version": 1,
+  "description": "The interactive story registry (Row 135 phase 1). Each clause from specs 001, 004, 005, 009, 012 and 013 names its witnesses by layer. Active browser witnesses are stories in web/e2e/stories and must run, passing, at both viewports; other active witnesses name a required Bazel test or a CI command; blocked witnesses name an owner and a target. Gated by //web/e2e:story_registry_test (static) and //web/e2e:stories_e2e_test (execution).",
+  "viewports": [
+    "desktop-1440x900",
+    "mobile-375x812"
+  ],
+  "clauses": [
+    {
+      "id": "001-FR-001",
+      "spec": "001",
+      "clause": "FR-001",
+      "summary": "The browser calls the BFF only through the generated client, against the real server.",
+      "witnesses": [
+        {
+          "layer": "browser",
+          "status": "active",
+          "file": "signin.spec.mjs",
+          "title": "a visitor signs in through the identity provider, creates a note and opens it after a reload"
+        },
+        {
+          "layer": "browser",
+          "status": "active",
+          "file": "backend.spec.mjs",
+          "title": "a note is kept by the backend behind the server, an outage is reported, and the note is back with the backend"
+        },
+        {
+          "layer": "transport",
+          "status": "active",
+          "bazel": "//web/e2e:connect_conformance_test"
+        },
+        {
+          "layer": "nfr",
+          "status": "active",
+          "bazel": "//web/lint:bff_only_witness_test"
+        }
+      ]
+    },
+    {
+      "id": "001-FR-006",
+      "spec": "001",
+      "clause": "FR-006",
+      "summary": "No credential means no access; the production page carries no test identity.",
+      "witnesses": [
+        {
+          "layer": "browser",
+          "status": "active",
+          "file": "signin.spec.mjs",
+          "title": "a signed-out visitor is refused by the server and told to sign in"
+        },
+        {
+          "layer": "transport",
+          "status": "active",
+          "bazel": "//bff/transport:transport_test"
+        },
+        {
+          "layer": "nfr",
+          "status": "active",
+          "bazel": "//web/app:bundle_test"
+        }
+      ]
+    },
+    {
+      "id": "001-FR-008",
+      "spec": "001",
+      "clause": "FR-008",
+      "summary": "Each outcome a person can meet is shown distinctly: success, not found, unauthenticated, unavailable, internal.",
+      "witnesses": [
+        {
+          "layer": "browser",
+          "status": "active",
+          "file": "signin.spec.mjs",
+          "title": "a visitor signs in through the identity provider, creates a note and opens it after a reload"
+        },
+        {
+          "layer": "browser",
+          "status": "active",
+          "file": "privacy.spec.mjs",
+          "title": "a second account cannot open the first account's note, and the owner still can"
+        },
+        {
+          "layer": "browser",
+          "status": "active",
+          "file": "faults.spec.mjs",
+          "title": "an unavailable store and an internal store error are reported without detail, and the page recovers"
+        },
+        {
+          "layer": "browser",
+          "status": "active",
+          "file": "backend.spec.mjs",
+          "title": "a note is kept by the backend behind the server, an outage is reported, and the note is back with the backend"
+        },
+        {
+          "layer": "transport",
+          "status": "active",
+          "bazel": "//web/e2e:defect_e2e_test"
+        }
+      ]
+    },
+    {
+      "id": "004-FR-001",
+      "spec": "004",
+      "clause": "FR-001",
+      "summary": "A note created through the real server is read back by its owner.",
+      "witnesses": [
+        {
+          "layer": "browser",
+          "status": "active",
+          "file": "signin.spec.mjs",
+          "title": "a visitor signs in through the identity provider, creates a note and opens it after a reload"
+        },
+        {
+          "layer": "browser",
+          "status": "active",
+          "file": "backend.spec.mjs",
+          "title": "a note is kept by the backend behind the server, an outage is reported, and the note is back with the backend"
+        },
+        {
+          "layer": "transport",
+          "status": "active",
+          "bazel": "//bff/transport:transport_test"
+        },
+        {
+          "layer": "transport",
+          "status": "active",
+          "bazel": "//web/e2e:connect_conformance_test"
+        }
+      ]
+    },
+    {
+      "id": "004-FR-004",
+      "spec": "004",
+      "clause": "FR-004",
+      "summary": "Another owner's note is indistinguishable from an absent one.",
+      "witnesses": [
+        {
+          "layer": "browser",
+          "status": "active",
+          "file": "privacy.spec.mjs",
+          "title": "a second account cannot open the first account's note, and the owner still can"
+        },
+        {
+          "layer": "browser",
+          "status": "active",
+          "file": "persistence.spec.mjs",
+          "title": "a note survives a server restart and only its owner reads it back after identifying again"
+        },
+        {
+          "layer": "transport",
+          "status": "active",
+          "bazel": "//bff/transport:transport_test"
+        },
+        {
+          "layer": "transport",
+          "status": "active",
+          "bazel": "//web/e2e:notes_privacy_e2e_test"
+        }
+      ]
+    },
+    {
+      "id": "004-FR-006",
+      "spec": "004",
+      "clause": "FR-006",
+      "summary": "An internal store error reaches the log under a reference and never the response.",
+      "witnesses": [
+        {
+          "layer": "browser",
+          "status": "active",
+          "file": "faults.spec.mjs",
+          "title": "an unavailable store and an internal store error are reported without detail, and the page recovers"
+        },
+        {
+          "layer": "transport",
+          "status": "active",
+          "bazel": "//bff/transport:transport_test"
+        }
+      ]
+    },
+    {
+      "id": "004-FR-008",
+      "spec": "004",
+      "clause": "FR-008",
+      "summary": "A call without a credential is refused as unauthenticated.",
+      "witnesses": [
+        {
+          "layer": "browser",
+          "status": "active",
+          "file": "signin.spec.mjs",
+          "title": "a signed-out visitor is refused by the server and told to sign in"
+        },
+        {
+          "layer": "browser",
+          "status": "active",
+          "file": "persistence.spec.mjs",
+          "title": "a note survives a server restart and only its owner reads it back after identifying again"
+        },
+        {
+          "layer": "transport",
+          "status": "active",
+          "bazel": "//bff/identity:identity_test"
+        }
+      ]
+    },
+    {
+      "id": "005-FR-002",
+      "spec": "005",
+      "clause": "FR-002",
+      "summary": "Each RPC has a success and its typed failures in a real browser.",
+      "witnesses": [
+        {
+          "layer": "browser",
+          "status": "active",
+          "file": "signin.spec.mjs",
+          "title": "a visitor signs in through the identity provider, creates a note and opens it after a reload"
+        },
+        {
+          "layer": "browser",
+          "status": "active",
+          "file": "faults.spec.mjs",
+          "title": "an unavailable store and an internal store error are reported without detail, and the page recovers"
+        },
+        {
+          "layer": "transport",
+          "status": "active",
+          "bazel": "//web/e2e:notes_e2e_test"
+        }
+      ]
+    },
+    {
+      "id": "005-FR-005",
+      "spec": "005",
+      "clause": "FR-005",
+      "summary": "Pinned browser, real server binary, page and server on two origins; no request leaves the journey's origins.",
+      "witnesses": [
+        {
+          "layer": "browser",
+          "status": "active",
+          "file": "signin.spec.mjs",
+          "title": "a visitor signs in through the identity provider, creates a note and opens it after a reload"
+        },
+        {
+          "layer": "browser",
+          "status": "active",
+          "file": "persistence.spec.mjs",
+          "title": "a note survives a server restart and only its owner reads it back after identifying again"
+        },
+        {
+          "layer": "browser",
+          "status": "active",
+          "file": "backend.spec.mjs",
+          "title": "a note is kept by the backend behind the server, an outage is reported, and the note is back with the backend"
+        },
+        {
+          "layer": "transport",
+          "status": "active",
+          "bazel": "//web/e2e:notes_e2e_test"
+        }
+      ]
+    },
+    {
+      "id": "005-FR-014",
+      "spec": "005",
+      "clause": "FR-014",
+      "summary": "The generated client meets the same contract cases against the fake and the Go BFF.",
+      "witnesses": [
+        {
+          "layer": "transport",
+          "status": "active",
+          "bazel": "//web/e2e:connect_conformance_test"
+        },
+        {
+          "layer": "transport",
+          "status": "active",
+          "bazel": "//web/e2e:connect_fake_test"
+        }
+      ]
+    },
+    {
+      "id": "005-NFR-layout",
+      "spec": "005",
+      "clause": "NFR layout",
+      "summary": "At 1440x900 and 375x812 nothing overflows horizontally, every control is at least 44px on a phone, and no screen shows non-production wording.",
+      "witnesses": [
+        {
+          "layer": "browser",
+          "status": "active",
+          "file": "signin.spec.mjs",
+          "title": "a signed-out visitor is refused by the server and told to sign in"
+        },
+        {
+          "layer": "browser",
+          "status": "active",
+          "file": "signin.spec.mjs",
+          "title": "a visitor signs in through the identity provider, creates a note and opens it after a reload"
+        },
+        {
+          "layer": "browser",
+          "status": "active",
+          "file": "privacy.spec.mjs",
+          "title": "a second account cannot open the first account's note, and the owner still can"
+        },
+        {
+          "layer": "browser",
+          "status": "active",
+          "file": "persistence.spec.mjs",
+          "title": "a note survives a server restart and only its owner reads it back after identifying again"
+        },
+        {
+          "layer": "browser",
+          "status": "active",
+          "file": "faults.spec.mjs",
+          "title": "an unavailable store and an internal store error are reported without detail, and the page recovers"
+        },
+        {
+          "layer": "browser",
+          "status": "active",
+          "file": "backend.spec.mjs",
+          "title": "a note is kept by the backend behind the server, an outage is reported, and the note is back with the backend"
+        },
+        {
+          "layer": "nfr",
+          "status": "active",
+          "bazel": "//web/e2e:story_registry_test"
+        }
+      ]
+    },
+    {
+      "id": "009-FR-002",
+      "spec": "009",
+      "clause": "FR-002",
+      "summary": "The image holds exactly the server and the built browser assets.",
+      "witnesses": [
+        {
+          "layer": "image",
+          "status": "active",
+          "bazel": "//bff/cmd/bff:image_test"
+        }
+      ]
+    },
+    {
+      "id": "009-IMG-14",
+      "spec": "009",
+      "clause": "IMG-14",
+      "summary": "The built image starts from its digest and serves the UI and the generated-client journey.",
+      "witnesses": [
+        {
+          "layer": "image",
+          "status": "active",
+          "ci_command": "tools/checks/image_runtime.sh"
+        },
+        {
+          "layer": "image",
+          "status": "active",
+          "bazel": "//:image_runtime_test"
+        }
+      ]
+    },
+    {
+      "id": "012-FR-016",
+      "spec": "012",
+      "clause": "FR-016",
+      "summary": "The production page signs in through an issuer behind a redirect; the test identity is absent.",
+      "witnesses": [
+        {
+          "layer": "browser",
+          "status": "active",
+          "file": "signin.spec.mjs",
+          "title": "a visitor signs in through the identity provider, creates a note and opens it after a reload"
+        },
+        {
+          "layer": "browser",
+          "status": "active",
+          "file": "signin.spec.mjs",
+          "title": "a signed-out visitor is refused by the server and told to sign in"
+        },
+        {
+          "layer": "transport",
+          "status": "active",
+          "bazel": "//web/e2e:signin_e2e_test"
+        },
+        {
+          "layer": "nfr",
+          "status": "active",
+          "bazel": "//web/app:bundle_test"
+        },
+        {
+          "layer": "browser",
+          "status": "blocked",
+          "owner": "template operator (recorded operator gate)",
+          "target": "specs/012-hosted-example T017 (live hosted journey)",
+          "reason": "Tier B: a real external OIDC provider and the deployed site need a recorded operator gate; locally the issuer stands for the provider's protocol only."
+        }
+      ]
+    },
+    {
+      "id": "012-FR-015",
+      "spec": "012",
+      "clause": "FR-015",
+      "summary": "The server takes the owner from the verified token's subject; two accounts are isolated.",
+      "witnesses": [
+        {
+          "layer": "browser",
+          "status": "active",
+          "file": "privacy.spec.mjs",
+          "title": "a second account cannot open the first account's note, and the owner still can"
+        },
+        {
+          "layer": "transport",
+          "status": "active",
+          "bazel": "//bff/cmd:binaries_test"
+        }
+      ]
+    },
+    {
+      "id": "012-FR-022",
+      "spec": "012",
+      "clause": "FR-022",
+      "summary": "The local store keeps notes across a server restart.",
+      "witnesses": [
+        {
+          "layer": "browser",
+          "status": "active",
+          "file": "persistence.spec.mjs",
+          "title": "a note survives a server restart and only its owner reads it back after identifying again"
+        },
+        {
+          "layer": "transport",
+          "status": "active",
+          "bazel": "//bff/adapters/store/local:local_test"
+        },
+        {
+          "layer": "transport",
+          "status": "active",
+          "bazel": "//web/e2e:local_stack_e2e_test"
+        }
+      ]
+    },
+    {
+      "id": "012-FR-014",
+      "spec": "012",
+      "clause": "FR-014",
+      "summary": "Live evidence of the hosted deployment: endpoint, identity, digest, flow, rollback.",
+      "witnesses": [
+        {
+          "layer": "browser",
+          "status": "blocked",
+          "owner": "template operator (recorded operator gate)",
+          "target": "specs/012-hosted-example T017 (live hosted journey)",
+          "reason": "Tier B: needs a deployment, which only a recorded operator gate may apply."
+        },
+        {
+          "layer": "image",
+          "status": "blocked",
+          "owner": "template operator (recorded operator gate)",
+          "target": "specs/012-hosted-example T017 (deployed digest readback)",
+          "reason": "Tier B: the deployed digest exists only after a gated deploy."
+        }
+      ]
+    },
+    {
+      "id": "013-FR-004",
+      "spec": "013",
+      "clause": "FR-004",
+      "summary": "A note written by one client is read by another through the shared BFF, also after a restart.",
+      "witnesses": [
+        {
+          "layer": "browser",
+          "status": "active",
+          "file": "persistence.spec.mjs",
+          "title": "a note survives a server restart and only its owner reads it back after identifying again"
+        },
+        {
+          "layer": "transport",
+          "status": "active",
+          "bazel": "//web/e2e:cli_web_roundtrip_e2e_test"
+        }
+      ]
+    },
+    {
+      "id": "013-FR-006",
+      "spec": "013",
+      "clause": "FR-006",
+      "summary": "Native mobile and desktop clients.",
+      "witnesses": [
+        {
+          "layer": "browser",
+          "status": "blocked",
+          "owner": "template operator (recorded operator gate)",
+          "target": "issues #30-#32",
+          "reason": "Native emulator, simulator and desktop proofs are opt-in and not built yet."
+        }
+      ]
+    }
+  ]
+}

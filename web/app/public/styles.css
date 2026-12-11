@@ -1,0 +1,53 @@
+/* The page's own layout, served from its origin (style-src 'self'). It keeps every control at least 44 CSS pixels
+   tall, so a touch target is usable at 375 pixels wide, and wraps long text instead of widening the page. */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  line-height: 1.4;
+}
+
+main,
+aside {
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: 0 1rem;
+}
+
+label {
+  display: block;
+  margin-top: 0.75rem;
+}
+
+input,
+textarea {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 0.25rem;
+  padding: 0.5rem;
+  font: inherit;
+}
+
+textarea {
+  min-height: 6rem;
+}
+
+button {
+  min-width: 44px;
+  min-height: 44px;
+  margin-top: 0.75rem;
+  padding: 0.5rem 1rem;
+  font: inherit;
+}
+
+p,
+h1,
+h2 {
+  overflow-wrap: anywhere;
+}

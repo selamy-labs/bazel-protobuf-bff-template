@@ -487,6 +487,16 @@ sh_test(
     ],
 )
 
+# The story registry and what its gate checks the registry against (specs/story-matrix.json).
+exports_files(
+    [
+        ".github/workflows/ci.yml",
+        "specs/story-matrix.json",
+        "tools/checks/required_tests.txt",
+    ],
+    visibility = ["//web/e2e:__pkg__"],
+)
+
 # The local demo's recording and its record, read by their witness.
 exports_files(
     [

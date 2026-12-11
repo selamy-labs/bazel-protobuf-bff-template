@@ -27,6 +27,7 @@ ts_project(
 
 SRCS = [
     "public/index.html",
+    "public/styles.css",
     "vite.config.mjs",
     ":app",
     "//web/app/signin",

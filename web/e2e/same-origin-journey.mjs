@@ -1,12 +1,21 @@
 import { expect } from "@playwright/test";
 
-export async function signIn(page, stack, subject) {
+// The sign-in in its two halves, so a caller can look at the issuer's page between them.
+export async function leaveForIssuer(page, stack) {
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.waitForURL((url) => url.origin === stack.issuer.origin);
+}
+
+export async function continueAs(page, stack, subject) {
   await page.getByLabel("Continue as").fill(subject);
   await page.getByRole("button", { name: "Continue" }).click();
   await page.waitForURL((url) => url.origin === stack.origin);
   await expect(page.getByTestId("signed-in")).toHaveText(`Signed in as ${subject}`);
+}
+
+export async function signIn(page, stack, subject) {
+  await leaveForIssuer(page, stack);
+  await continueAs(page, stack, subject);
 }
 
 export async function createNote(page, title) {

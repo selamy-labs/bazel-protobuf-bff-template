@@ -81,3 +81,8 @@ The authoritative measured status of each control lives in [baseline.md](baselin
 | Property-based testing (Go, TypeScript)   | `partial`      | `testing/quick` (`bff/app`, `bff/adapters/store/local`, `bff/adapters/store/object`, `bff/identity`, `quality/checks/mutation`, `quality/runner`), `fast-check` (`web/client`) | Expand invariant coverage per module (`#10`, `T009`) |
 | Property-based testing (Python)           | `gap`          | Probed only; not pinned in CI                                                | Pin `Hypothesis` and add generator/client invariant tests (`T009`, `T011`) |
 | Mutation testing & ratcheting floor       | `partial`      | `mutation` (`gremlins` 0.6.0, all 11 mutators) + `mutation-from-base` comparator enforced on six enrolled Go packages (slice 7 candidate over comparison anchor `702fa11`: 126/127 killed = 99.2%, 0 lived, 0 equivalents, 0 timed-out, 1 non-equivalent `NOT COVERED` compile-time `const iota + 1` in `bff/identity` tracked open under `T030`): `bff/app` (100.0%), `bff/adapters/memory` (100.0%), `bff/adapters/store/local` (100.0%), `bff/adapters/store/object` (100.0%), `bff/identity` (87.5%), and `quality/checks/command` (100.0%) | Resolve `bff/identity` compile-time `const` tooling gap (`T030`), expand enrolled Go packages, add TypeScript (Stryker) and Python (`mutmut`) mutation checks (`T008`, `T013`, `#10`) |
+
+## 6. Interactive Stories
+
+User-facing journeys are interactive stories against real servers at `1440x900` and `375x812`,
+gated by the story registry. See [story-suite.md](story-suite.md).

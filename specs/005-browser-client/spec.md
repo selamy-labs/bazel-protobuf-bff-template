@@ -140,6 +140,20 @@ A developer runs one command and gets the app locally, with test identity clearl
   `manifest.json` ONLY after validation succeeds while preserving failure logs and receipts, and
   MUST keep hosted sign-in/provider/live release smoke (`#20`) and downstream `#29` CLI/web
   acceptance distinct (`#27`).
+- **FR-017**: Interactive stories MUST drive the real page against a real server (the production
+  bundle and server with an issuer behind a redirect; the development bundle and server over its
+  in-process stores; or the development bundle and server with the fake Notes gRPC owner behind the
+  server on its own loopback port, reached only by the server) at both `1440x900` and `375x812`,
+  with no request interception, routed responses or credentials injected into the browser. Every material screen MUST be checked for horizontal overflow,
+  44px touch targets at the phone viewport, non-production wording, undeclared errors and requests
+  outside the journey's origins (Row 135). A story's final check MUST run after its pages are
+  drained and closed, so an error after the last checkpoint fails it.
+- **FR-018**: `specs/story-matrix.json` MUST name, per clause of specs 001, 004, 005, 009, 012 and
+  013, its witnesses by layer (`browser`, `transport`, `image`, `nfr`), each active or explicitly
+  `blocked` with an owner and target. A gate MUST fail, statically and on what executed, when a
+  story is skipped, `fixme`, empty, unexecuted at either viewport, or orphaned in either direction;
+  when an execution's file, `describe` path, title and viewport repeat; and when its checkpoints
+  are not the harness's own signed evidence (Row 135).
 
 ### Key Entities
 
