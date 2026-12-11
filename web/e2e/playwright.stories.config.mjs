@@ -5,10 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { browserLaunchOptions } from "./stack.mjs";
-import { ensureGateKey } from "./stories/harness-evidence.mjs";
 import { VIEWPORT_SIZES } from "./stories/registry.mjs";
-
-ensureGateKey();
 
 const outputs = process.env.TEST_UNDECLARED_OUTPUTS_DIR ?? "test-results";
 const here = path.dirname(fileURLToPath(import.meta.url));

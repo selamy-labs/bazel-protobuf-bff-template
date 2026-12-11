@@ -12,19 +12,11 @@ import {
   test,
 } from "./harness.mjs";
 
-const extended = test.extend({
-  stack: async ({}, use) => {
-    const stack = await startProductionStack("/");
-    await use(stack);
-    await stack.stop();
-  },
-});
-
 const originsOf = (stack) => [stack.origin, new URL(stack.bffUrl).origin, stack.issuer.origin];
 
-extended(
-  "a signed-out visitor is refused by the server and told to sign in",
-  async ({ journeys, stack }) => {
+test("a signed-out visitor is refused by the server and told to sign in", async ({ journeys }) => {
+  const stack = await startProductionStack("/");
+  try {
     const origins = originsOf(stack);
     const page = await journeys.open({ allowedOrigins: origins });
     await page.goto(stack.origin);
@@ -42,12 +34,16 @@ extended(
     await expect(page.getByRole("status")).toHaveText("Not signed in.");
     await expect(page.getByTestId("note")).toHaveCount(0);
     await checkpointScreen(page, origins, "refused while signed out");
-  },
-);
+  } finally {
+    await stack.stop();
+  }
+});
 
-extended(
-  "a visitor signs in through the identity provider, creates a note and opens it after a reload",
-  async ({ journeys, stack }) => {
+test("a visitor signs in through the identity provider, creates a note and opens it after a reload", async ({
+  journeys,
+}) => {
+  const stack = await startProductionStack("/");
+  try {
     const origins = originsOf(stack);
     const page = await journeys.open({ allowedOrigins: origins });
     await page.goto(stack.origin);
@@ -74,5 +70,7 @@ extended(
     await expect(page.getByRole("heading", { name: "Weekly plan" })).toBeVisible();
     await expect(page.getByTestId("note-body")).toHaveText("Call the plumber on Tuesday");
     await checkpointScreen(page, origins, "note opened");
-  },
-);
+  } finally {
+    await stack.stop();
+  }
+});

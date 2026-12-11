@@ -83,14 +83,11 @@ checked, but its layout is not.
 
 ### Evidence
 
-Each checkpoint, and the fixture's clean close, is recorded as an annotation signed by
-`web/e2e/stories/harness-evidence.mjs`. The record is an HMAC-SHA256 over the test's id, its
-project, its attempt and the checkpoint. The story config makes a random key per run in the runner
-before any worker starts. Workers inherit the key, and the gate reporter verifies with it. A plain
-`{ type: "checkpoint" }` annotation, a record signed with another key, or a record copied from another
-test, viewport or attempt is not evidence. The key is in the workers' environment, so the static
-gate refuses any story source that names it, imports the signer or `node:crypto`, touches
-`annotations`, `attach` or `test.info`, or imports `@playwright/test` directly.
+Each checkpoint and the fixture's clean close are sent to the runner's socket ledger in
+`web/e2e/stories/witness.mjs`. The reporter records arrival times outside the workers. The gate
+matches records to the test and attempt, and checks that each checkpoint arrived during its matching
+browser-driving step and the close arrived during teardown. The static source gate restricts stories'
+imports and access to test metadata; forged annotations and misplaced records are refused.
 
 The 44px rule needed a stylesheet. `web/app/public/styles.css` is served from the page's own origin
 (`style-src 'self'`) and ships in the image (`image_test` lists it).

@@ -19,6 +19,7 @@ const require = createRequire(import.meta.url);
 
 const HONEST = ["honest.control.mjs", "an honest story through the harness"];
 const FORGED = ["forged.control.mjs", "an un-instrumented test that forges a checkpoint"];
+const SOCKET = ["socket-forgery.control.mjs", "a substituted fixture forges witness records"];
 const LATE = ["late-error.control.mjs", "a page error after the last checkpoint"];
 const LATE_ERROR = "a late failure after the last checkpoint";
 
@@ -36,7 +37,7 @@ function run() {
       clauses: [
         {
           id: "controls",
-          witnesses: [HONEST, FORGED, LATE].map(([file, title]) => ({
+          witnesses: [HONEST, FORGED, SOCKET, LATE].map(([file, title]) => ({
             layer: "browser",
             status: "active",
             file,
@@ -99,7 +100,7 @@ const gateProblems = (story) =>
   controls.gate.problems.filter((p) => p.startsWith(`${id(story)} [`));
 
 test("the controls ran at both viewports and the gate failed the run", () => {
-  assert.equal(playwright.size, 6, controls.output);
+  assert.equal(playwright.size, 8, controls.output);
   assert.notEqual(controls.status, 0, controls.output);
   assert.match(controls.output, /story gate: \d+ problem\(s\)/);
 });
@@ -116,7 +117,7 @@ test("a plain test pushing its own checkpoint annotation passes Playwright and f
     assert.equal(playwright.get(`${id(FORGED)} [${viewport}]`).status, "passed", controls.output);
     const problems = gateProblems(FORGED).filter((p) => p.includes(`[${viewport}]`));
     for (const pattern of [
-      /a bare checkpoint annotation is not evidence/,
+      /forged or misplaced story evidence/,
       /empty: no checkpointScreen ran/,
       /did not run through the journeys fixture/,
     ]) {
@@ -139,4 +140,22 @@ test("a page error after the last checkpoint fails the story in the fixture's fi
       gateProblems(LATE).join("\n"),
     );
   }
+});
+
+test("fixture substitution and direct socket forgery fail both gates", () => {
+  for (const viewport of VIEWPORTS) {
+    assert.equal(playwright.get(`${id(SOCKET)} [${viewport}]`).status, "passed", controls.output);
+    assert.ok(
+      gateProblems(SOCKET).some(
+        (p) => p.includes(`[${viewport}]`) && p.includes("forged or misplaced"),
+      ),
+      controls.output,
+    );
+  }
+  assert.ok(
+    controls.gate.problems.some(
+      (p) => p.startsWith("socket-forgery.control.mjs:") && p.includes("imports"),
+    ),
+    controls.output,
+  );
 });

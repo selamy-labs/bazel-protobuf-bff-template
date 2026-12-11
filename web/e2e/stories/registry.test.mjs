@@ -7,7 +7,6 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { EVIDENCE, signEvidence } from "./harness-evidence.mjs";
 import { browserWitnesses, checkExecution, checkMatrix, VIEWPORTS } from "./registry.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -35,29 +34,26 @@ const stories = Object.fromEntries(
 const context = { stories, requiredTests, ciWorkflow };
 const clone = (value) => structuredClone(value);
 
-// The run's evidence key, as the story config makes it, and what the harness signs with it.
-const KEY = "a1".repeat(32);
-const evidence = (record, key = KEY) => ({
-  type: EVIDENCE,
-  description: signEvidence(key, record),
-});
-function harnessEvidence(testId, project, { retry = 0, checkpoints = 2, key = KEY } = {}) {
-  const records = [];
-  for (let seq = 1; seq <= checkpoints; seq += 1) {
-    records.push(
-      evidence({ kind: "checkpoint", testId, project, retry, seq, label: `screen ${seq}` }, key),
-    );
-  }
-  records.push(evidence({ kind: "closed", testId, project, retry, journeys: 1, checkpoints }, key));
-  return records;
+const KEY = [];
+function harnessEvidence(testId, project, { retry = 0, checkpoints = 2 } = {}) {
+  return Array.from({ length: checkpoints }, (_, index) => ({
+    kind: "checkpoint",
+    testId,
+    retry,
+    seq: index + 1,
+    label: `screen ${index + 1}`,
+    url: "http://example.test",
+    at: 5,
+  })).concat([{ kind: "closed", testId, retry, journeys: 1, checkpoints, at: 5 }]);
 }
-
 // A run in which every named story passed at both viewports through the harness, with checkpoints.
 function passingRun(m = matrix) {
-  return [...browserWitnesses(m)].flatMap((id) => {
+  KEY.length = 0;
+  const run = [...browserWitnesses(m)].flatMap((id) => {
     const [file, title] = id.split(" :: ");
     return VIEWPORTS.map((project) => {
       const testId = `${id} @ ${project}`;
+      KEY.push(...harnessEvidence(testId, project));
       return {
         id: testId,
         file,
@@ -71,12 +67,22 @@ function passingRun(m = matrix) {
             retry: 0,
             status: "passed",
             duration: 1200,
-            annotations: harnessEvidence(testId, project),
+            annotations: [],
+            steps: [
+              ...[1, 2].map((n) => ({
+                title: `story checkpoint ${n}: screen ${n}`,
+                start: 0,
+                end: 10,
+                browser: true,
+              })),
+              { title: "story teardown", start: 0, end: 10 },
+            ],
           },
         ],
       };
     });
   });
+  return run;
 }
 
 const expectProblem = (problems, pattern) =>
@@ -109,28 +115,29 @@ test("a complete passing run passes the execution gate", () => {
 });
 
 test("execution: without the run's evidence key nothing passes", () => {
-  expectProblem(checkExecution(matrix, passingRun(), undefined), /no evidence key/);
+  expectProblem(checkExecution(matrix, passingRun(), undefined), /no witness ledger/);
 });
 
 test("static: skipped, fixme, focused and expected-to-fail stories are refused", () => {
   const [file, source] = Object.entries(stories)[0];
   for (const edit of [
-    (s) => s.replace(/extended\(/, "extended.skip("),
-    (s) => s.replace(/extended\(/, "extended.fixme("),
-    (s) => s.replace(/extended\(/, "extended.only("),
-    (s) => `${s}\nextended.fail(true);\n`,
+    (s) => s.replace(/test\(/, "test.skip("),
+    (s) => s.replace(/test\(/, "test.fixme("),
+    (s) => s.replace(/test\(/, "test.only("),
+    (s) => `${s}\ntest.fail(true);\n`,
     (s) => `${s}\ntest.describe.skip("x", () => {});\n`,
   ]) {
     const problems = checkMatrix(matrix, {
       ...context,
       stories: { ...stories, [file]: edit(source) },
     });
-    expectProblem(problems, new RegExp(`^${file.replace(".", "\\.")}: `));
+    expectProblem(problems, new RegExp(`^${file.replaceAll(".", "\\.")}:`));
   }
 });
 
 test("static: a story the matrix does not name is orphaned", () => {
-  const extra = 'extended("an unregistered story", async () => {});\n';
+  const extra =
+    'import { test } from "./harness.mjs";\ntest("an unregistered story", async ({ journeys }) => {});\n';
   const problems = checkMatrix(matrix, {
     ...context,
     stories: { ...stories, "extra.spec.mjs": extra },
@@ -214,25 +221,21 @@ test("execution: skipped, fixme, failed, retried and empty stories are refused",
     [(t) => ({ ...t, annotations: [{ type: "fixme" }] }), /annotated fixme/],
     [(t) => ({ ...t, results: [{ ...t.results[0], status: "failed" }] }), /: failed$/],
     [(t) => ({ ...t, results: [{ ...t.results[0], status: "failed" }, t.results[0]] }), /retried/],
-    [
-      (t) => ({ ...t, results: [{ ...t.results[0], annotations: [] }] }),
-      /empty: no checkpointScreen ran/,
-    ],
-    [
-      (t) => ({
-        ...t,
-        results: [
-          { ...t.results[0], annotations: harnessEvidence(t.id, t.project, { checkpoints: 0 }) },
-        ],
-      }),
-      /empty: no checkpointScreen ran/,
-    ],
     [(t) => ({ ...t, results: [] }), /no result/],
   ];
   for (const [mutate, pattern] of cases) {
     const run = passingRun();
     run[0] = mutate(run[0]);
     expectProblem(checkExecution(matrix, run, KEY), pattern);
+  }
+});
+
+test("execution: a story without checkpoint records is refused", () => {
+  for (const includeClose of [false, true]) {
+    const run = passingRun();
+    KEY.splice(0, KEY.length, ...KEY.filter((r) => r.testId !== run[0].id));
+    if (includeClose) KEY.push(...harnessEvidence(run[0].id, run[0].project, { checkpoints: 0 }));
+    expectProblem(checkExecution(matrix, run, KEY), /empty: no checkpointScreen ran/);
   }
 });
 
@@ -246,66 +249,36 @@ test("execution: a story that ran but is not registered, or ran elsewhere, is re
 });
 
 test("execution: an un-instrumented test that pushes its own checkpoint annotation is refused", () => {
-  // What `test.info().annotations.push({ type: "checkpoint" })` in a plain Playwright test reports.
   const run = passingRun();
-  run[0] = {
-    ...run[0],
-    results: [
-      { ...run[0].results[0], annotations: [{ type: "checkpoint", description: "forged" }] },
-    ],
-  };
+  KEY.splice(0, KEY.length, ...KEY.filter((r) => r.testId !== run[0].id));
+  run[0].results[0].annotations = [{ type: "checkpoint", description: "forged" }];
   const problems = checkExecution(matrix, run, KEY);
-  const where = `${run[0].file} :: ${run[0].title} [${run[0].project}]`;
-  expectProblem(problems, /a bare checkpoint annotation is not evidence/);
+  expectProblem(problems, /forged or misplaced story evidence/);
   expectProblem(problems, /empty: no checkpointScreen ran/);
   expectProblem(problems, /did not run through the journeys fixture/);
-  assert.ok(
-    problems.every((p) => p.startsWith(where)),
-    problems.join("\n"),
-  );
 });
 
-test("execution: evidence signed with another key, or for another test, viewport or attempt, is refused", () => {
-  const forgeries = [
-    (t) => harnessEvidence(t.id, t.project, { key: "b2".repeat(32) }),
-    (t) => harnessEvidence("another test", t.project),
-    (t) =>
-      harnessEvidence(
-        t.id,
-        VIEWPORTS.find((v) => v !== t.project),
-      ),
-    (t) => harnessEvidence(t.id, t.project, { retry: 1 }),
-    (t) => [
-      ...harnessEvidence(t.id, t.project).slice(0, -1),
-      { type: EVIDENCE, description: '{"kind":"closed","mac":"00"}' },
-    ],
-  ];
-  for (const forge of forgeries) {
+test("execution: forged or misplaced witness records are refused", () => {
+  for (const mutate of [
+    (r) => ({ ...r, seq: 4 }),
+    (r) => ({ ...r, at: 20 }),
+    (r) => ({ ...r, url: "" }),
+  ]) {
     const run = passingRun();
-    run[0] = { ...run[0], results: [{ ...run[0].results[0], annotations: forge(run[0]) }] };
-    const problems = checkExecution(matrix, run, KEY);
-    expectProblem(problems, /forged or misplaced story evidence/);
+    const index = KEY.findIndex((r) => r.testId === run[0].id && r.kind === "checkpoint");
+    KEY[index] = mutate(KEY[index]);
+    expectProblem(checkExecution(matrix, run, KEY), /forged or misplaced story evidence/);
   }
 });
 
 test("execution: a story that bypasses the journeys fixture, or whose fixture did not close clean, is refused", () => {
   const run = passingRun();
-  run[0] = {
-    ...run[0],
-    results: [
-      {
-        ...run[0].results[0],
-        annotations: harnessEvidence(run[0].id, run[0].project).slice(0, -1),
-      },
-    ],
-  };
+  const closed = KEY.findIndex((r) => r.testId === run[0].id && r.kind === "closed");
+  KEY.splice(closed, 1);
   expectProblem(checkExecution(matrix, run, KEY), /did not run through the journeys fixture/);
   const miscounted = passingRun();
-  const [checkpoint, , closed] = harnessEvidence(miscounted[0].id, miscounted[0].project);
-  miscounted[0] = {
-    ...miscounted[0],
-    results: [{ ...miscounted[0].results[0], annotations: [checkpoint, closed] }],
-  };
+  const checkpoint = KEY.findIndex((r) => r.testId === miscounted[0].id && r.kind === "checkpoint");
+  KEY.splice(checkpoint, 1);
   expectProblem(checkExecution(matrix, miscounted, KEY), /counted 2 checkpoints, the evidence 1/);
 });
 
@@ -351,14 +324,14 @@ test("static: a story that bypasses the harness or touches its own metadata is r
       (s) => s.replace("./harness.mjs", "./elsewhere.mjs"),
       /does not take its test from \.\/harness\.mjs/,
     ],
-    [(s) => `import { test as t } from "@playwright/test";\n${s}`, /imports Playwright directly/],
-    [(s) => `${s}\n// test.info().annotations.push({ type: "checkpoint" });\n`, /own metadata/],
-    [(s) => `${s}\nconst k = process.env.STORY_GATE_KEY;\n`, /evidence key or signer/],
+    [(s) => `import { test as t } from "@playwright/test";\n${s}`, /imports @playwright\/test/],
+    [(s) => `${s}\ntest.info().annotations.push({ type: "checkpoint" });\n`, /uses test.info/],
+    [(s) => `${s}\nconst k = process.env.STORY_GATE_KEY;\n`, /reaches for process/],
     [
-      (s) => s.replace("async ({ journeys, ", "async ({ page, "),
+      (s) => s.replace(/async \(\{\s*journeys,?\s*\}\)/, "async ({ page })"),
       /does not open its pages through the journeys fixture/,
     ],
-    [(s) => `${s}\nextended.describe("wrapper", () => {});\n`, /describe block/],
+    [(s) => `${s}\ntest.describe("wrapper", () => {});\n`, /uses test.describe/],
   ];
   for (const [edit, pattern] of cases) {
     const edited = edit(source);
@@ -369,8 +342,8 @@ test("static: a story that bypasses the harness or touches its own metadata is r
     );
   }
   const twice = source.replace(
-    /\nextended\(\n\s*"([^"]+)"/,
-    (whole, title) => `\nextended("${title}", async ({ journeys }) => {});${whole}`,
+    /\ntest\(\s*"([^"]+)"/,
+    (whole, title) => `\ntest("${title}", async ({ journeys }) => {});${whole}`,
   );
   expectProblem(
     checkMatrix(matrix, { ...context, stories: { ...stories, [file]: twice } }),

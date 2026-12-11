@@ -6,7 +6,8 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { gateKey } from "./harness-evidence.mjs";
+import { startWitness } from "./witness.mjs";
+import { analyzeStoryTree } from "./story-source.mjs";
 import { checkExecution, MEDIA } from "./registry.mjs";
 
 /** The describe blocks around a test, outermost first. */
@@ -35,7 +36,26 @@ function files(dir) {
   });
 }
 
+function flatten(steps) {
+  return steps.flatMap((step) => [
+    {
+      title: step.title,
+      start: step.startTime.getTime(),
+      end: step.startTime.getTime() + step.duration,
+      error: !!step.error,
+      browser: hasBrowser(step),
+    },
+    ...flatten(step.steps),
+  ]);
+}
+function hasBrowser(step) {
+  return step.category === "pw:api" || step.steps.some(hasBrowser);
+}
+
 export default class StoryGate {
+  constructor() {
+    this.witness = startWitness();
+  }
   onBegin(config, suite) {
     this.config = config;
     this.suite = suite;
@@ -65,9 +85,27 @@ export default class StoryGate {
         status: r.status,
         duration: r.duration,
         annotations: r.annotations,
+        steps: flatten(r.steps),
       })),
     }));
-    const problems = checkExecution(matrix, tests, gateKey());
+    const problems = checkExecution(matrix, tests, this.witness.records());
+    const checked = new Set();
+    for (const test of this.suite.allTests()) {
+      const dir = test.parent.project().testDir;
+      const file = path.relative(dir, test.location.file);
+      if (checked.has(file)) continue;
+      checked.add(file);
+      problems.push(
+        ...analyzeStoryTree(file, (name) => {
+          try {
+            return readFileSync(path.join(dir, name), "utf8");
+          } catch {
+            return undefined;
+          }
+        }),
+      );
+    }
+    this.witness.close();
     if (result.status === "passed") {
       const outputDirs = new Set(this.config.projects.map((project) => project.outputDir));
       for (const dir of outputDirs) {

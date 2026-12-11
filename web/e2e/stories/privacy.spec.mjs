@@ -11,17 +11,11 @@ import {
   test,
 } from "./harness.mjs";
 
-const extended = test.extend({
-  stack: async ({}, use) => {
-    const stack = await startProductionStack("/");
-    await use(stack);
-    await stack.stop();
-  },
-});
-
-extended(
-  "a second account cannot open the first account's note, and the owner still can",
-  async ({ journeys, stack }) => {
+test("a second account cannot open the first account's note, and the owner still can", async ({
+  journeys,
+}) => {
+  const stack = await startProductionStack("/");
+  try {
     const origins = [stack.origin, new URL(stack.bffUrl).origin, stack.issuer.origin];
     const owner = await journeys.open({ allowedOrigins: origins });
     await owner.goto(stack.origin);
@@ -50,5 +44,7 @@ extended(
     await openNote(owner, name);
     await expect(owner.getByTestId("note-body")).toHaveText("Account ends 4821");
     await checkpointScreen(owner, origins, "owner reopened");
-  },
-);
+  } finally {
+    await stack.stop();
+  }
+});

@@ -6,14 +6,6 @@
 import { startStack } from "../stack.mjs";
 import { checkpointScreen, createNote, expect, expectFailure, openNote, test } from "./harness.mjs";
 
-const extended = test.extend({
-  stack: async ({}, use) => {
-    const stack = await startStack("/", { backend: "grpc" });
-    await use(stack);
-    await stack.stop();
-  },
-});
-
 const CREATE = "/template.notes.v1.NoteService/CreateNote";
 const GET = "/template.notes.v1.NoteService/GetNote";
 
@@ -21,9 +13,11 @@ async function identify(page, subject) {
   await page.getByLabel(/Test identity/).fill(subject);
 }
 
-extended(
-  "a note is kept by the backend behind the server, an outage is reported, and the note is back with the backend",
-  async ({ journeys, stack }) => {
+test("a note is kept by the backend behind the server, an outage is reported, and the note is back with the backend", async ({
+  journeys,
+}) => {
+  const stack = await startStack("/", { backend: "grpc" });
+  try {
     const origins = [stack.origin, new URL(stack.bffUrl).origin];
     expect(origins).not.toContain(`http://${stack.backendAddr}`);
     const page = await journeys.open({ allowedOrigins: origins, devIdentityControl: true });
@@ -64,5 +58,7 @@ extended(
       expect(call.owner).toBe("owner-one");
       expect(call.noteName).toBe(name);
     }
-  },
-);
+  } finally {
+    await stack.stop();
+  }
+});
