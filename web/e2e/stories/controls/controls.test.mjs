@@ -20,6 +20,7 @@ const require = createRequire(import.meta.url);
 const HONEST = ["honest.control.mjs", "an honest story through the harness"];
 const FORGED = ["forged.control.mjs", "an un-instrumented test that forges a checkpoint"];
 const SOCKET = ["socket-forgery.control.mjs", "a substituted fixture forges witness records"];
+const BINDING = ["binding.control.mjs", "a story with a forbidden binding"];
 const LATE = ["late-error.control.mjs", "a page error after the last checkpoint"];
 const LATE_ERROR = "a late failure after the last checkpoint";
 
@@ -37,7 +38,7 @@ function run() {
       clauses: [
         {
           id: "controls",
-          witnesses: [HONEST, FORGED, SOCKET, LATE].map(([file, title]) => ({
+          witnesses: [HONEST, FORGED, SOCKET, LATE, BINDING].map(([file, title]) => ({
             layer: "browser",
             status: "active",
             file,
@@ -100,7 +101,7 @@ const gateProblems = (story) =>
   controls.gate.problems.filter((p) => p.startsWith(`${id(story)} [`));
 
 test("the controls ran at both viewports and the gate failed the run", () => {
-  assert.equal(playwright.size, 8, controls.output);
+  assert.equal(playwright.size, 10, controls.output);
   assert.notEqual(controls.status, 0, controls.output);
   assert.match(controls.output, /story gate: \d+ problem\(s\)/);
 });
@@ -155,6 +156,18 @@ test("fixture substitution and direct socket forgery fail both gates", () => {
   assert.ok(
     controls.gate.problems.some(
       (p) => p.startsWith("socket-forgery.control.mjs:") && p.includes("imports"),
+    ),
+    controls.output,
+  );
+});
+
+test("the gate rejects a story with a string literal constructor binding", () => {
+  for (const viewport of VIEWPORTS) {
+    assert.equal(playwright.get(`${id(BINDING)} [${viewport}]`).status, "passed", controls.output);
+  }
+  assert.ok(
+    controls.gate.problems.some(
+      (p) => p.startsWith("binding.control.mjs:") && p.includes("reads constructor"),
     ),
     controls.output,
   );

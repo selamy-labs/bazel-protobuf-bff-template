@@ -7,6 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { analyzeStory } from "./story-source.mjs";
 import { browserWitnesses, checkExecution, checkMatrix, VIEWPORTS } from "./registry.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -256,6 +257,42 @@ test("execution: an un-instrumented test that pushes its own checkpoint annotati
   expectProblem(problems, /forged or misplaced story evidence/);
   expectProblem(problems, /empty: no checkpointScreen ran/);
   expectProblem(problems, /did not run through the journeys fixture/);
+});
+
+test("execution: evidence signed with another key, or for another test, viewport or attempt, is refused", () => {
+  for (const mutate of [
+    (r) => ({ ...r, testId: "another test" }),
+    (r) => ({ ...r, testId: "another viewport" }),
+    (r) => ({ ...r, retry: 1 }),
+  ]) {
+    const run = passingRun();
+    for (let i = 0; i < KEY.length; i += 1) {
+      if (KEY[i].testId === run[0].id) KEY[i] = mutate(KEY[i]);
+    }
+    expectProblem(checkExecution(matrix, run, KEY), /empty: no checkpointScreen ran/);
+    expectProblem(checkExecution(matrix, run, KEY), /did not run through the journeys fixture/);
+  }
+});
+
+test("static: forbidden and dynamic destructuring keys are refused", () => {
+  for (const source of [
+    "const { 'constructor': ctor } = () => {};",
+    "const { [`constructor`]: ctor } = () => {};",
+    "const { ['__proto__']: p } = {};",
+    "const { [key]: p } = {};",
+    "function f({ 'prototype': p }) {}",
+    "const { nested: { ['constructor']: c } } = {};",
+    "const x = { ['constructor']: 1 };",
+    "let constructor; ({ constructor } = {});",
+    "class X { [key]() {} }",
+  ]) {
+    assert.ok(
+      analyzeStory("helper.mjs", source, { isStory: false }).problems.some((p) =>
+        /reads (constructor|__proto__|prototype|a property by a computed name)/.test(p),
+      ),
+      source,
+    );
+  }
 });
 
 test("execution: forged or misplaced witness records are refused", () => {
