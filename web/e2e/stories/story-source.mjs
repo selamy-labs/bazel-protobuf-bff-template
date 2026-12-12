@@ -112,6 +112,14 @@ const literalText = (node) =>
     ? node.text
     : null;
 
+const hasDeclaredPropertyName = (node) =>
+  ts.isPropertyAssignment(node) ||
+  ts.isShorthandPropertyAssignment(node) ||
+  ts.isMethodDeclaration(node) ||
+  ts.isPropertyDeclaration(node) ||
+  ts.isGetAccessorDeclaration(node) ||
+  ts.isSetAccessorDeclaration(node);
+
 const isFunction = (node) =>
   node !== undefined && (ts.isArrowFunction(node) || ts.isFunctionExpression(node));
 
@@ -384,16 +392,35 @@ class StoryModule {
     } else if (ts.isPropertyAccessExpression(node)) {
       this.checkProperty(node, node.name.text);
     } else if (ts.isBindingElement(node)) {
-      const name = node.propertyName ?? node.name;
-      if (ts.isIdentifier(name)) {
-        this.checkProperty(node, name.text);
-      }
+      this.checkBinding(node);
+    } else if (ts.isComputedPropertyName(node)) {
+      this.checkNamedProperty(node, node);
+    } else if (hasDeclaredPropertyName(node)) {
+      if (!ts.isComputedPropertyName(node.name)) this.checkNamedProperty(node, node.name);
     } else if (ts.isIdentifier(node)) {
       this.checkIdentifier(node);
     } else if (ts.isDeleteExpression(node)) {
       this.problem(node, "deletes a property");
     } else if (isAssignment(node) && !ts.isIdentifier(unwrap(assignmentTarget(node)))) {
       this.problem(node, "assigns to a property of a value it did not make");
+    }
+  }
+
+  checkBinding(node) {
+    const name = node.propertyName ?? node.name;
+    if (!ts.isObjectBindingPattern(name)) this.checkNamedProperty(node, name);
+  }
+
+  checkNamedProperty(node, name) {
+    if (ts.isComputedPropertyName(name)) {
+      const key = literalText(name.expression);
+      if (key === null) this.problem(node, "reads a property by a computed name");
+      else this.checkProperty(node, key);
+    } else if (ts.isIdentifier(name)) {
+      this.checkProperty(node, name.text);
+    } else {
+      const key = literalText(name);
+      if (key !== null) this.checkProperty(node, key);
     }
   }
 

@@ -617,6 +617,7 @@ js_test(
         "issuer.mjs",
         "same-origin-journey.mjs",
         "stack.mjs",
+        "stories/controls/binding.control.mjs",
         "stories/controls/controls.config.mjs",
         "stories/controls/forged.control.mjs",
         "stories/controls/honest.control.mjs",
