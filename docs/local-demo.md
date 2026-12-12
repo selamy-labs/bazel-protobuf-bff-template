@@ -56,6 +56,14 @@ the digest; `//tools/dev/record:media_test` checks that the GIF and the record a
 material change to the page; the raw frames and logs stay outside the repository. Linux x86_64 only, because the
 pinned browser is.
 
+## Local vs. hosted DEV boundary (2026-12-08)
+
+- Source (2026-12-08): "Hosted DEV uses real dependencies; loopback dev harness stays local only."
+- Source (2026-12-08): "Hosted DEV matches production: zero UAT pill, test banner, or form footers."
+- Source (2026-12-08): "Mockups live only in release artifacts; never commit PNG or ZIP mockups."
+
+`//tools/dev` (`bff-dev` and `test-identity`) is strictly loopback local development only and is never deployed to hosted DEV or production. Hosted DEV runs the production server and web bundle with real dependencies (real OIDC/JWKS identity provider verifier behind the BFF, real object store, scale-to-zero Cloud Run defaults, and empty Secret Manager containers populated out-of-band by an operator) and matches production visually and functionally (zero UAT pill, zero test banner, zero form footers, zero fake sign-in). Design mockups live ONLY in release artifacts external to tracked git source trees (no committed PNG or ZIP mockups); `docs/media/local-demo.gif` above is strictly the single README local-demo recording.
+
 ## Limitations
 
 - The development identity is for loopback only; the production server refuses to start without a named
