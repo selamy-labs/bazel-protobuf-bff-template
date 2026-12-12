@@ -92,6 +92,7 @@
 //:web_video_evidence_script_test build-test
 //:story_evidence_producer_test build-test
 //:cited_paths_test build-test
+//:mockup_storage_test build-test
 //:unused_targets_test build-test
 //:deadcode_go_test build-test
 //:deadcode_ts_test build-test

@@ -580,3 +580,11 @@ py_test(
     ],
     main = "tools/checks/cited_paths_test.py",
 )
+
+sh_test(
+    name = "mockup_storage_test",
+    size = "small",
+    srcs = ["tools/checks/mockup_storage_test.sh"],
+    args = ["$(rootpath tools/checks/mockup_storage.sh)"],
+    data = ["tools/checks/mockup_storage.sh"],
+)
