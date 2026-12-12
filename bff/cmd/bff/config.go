@@ -212,7 +212,7 @@ func configure(parsed options, newVerifier func(oidc.Settings) (identity.Verifie
 		Listener: limits,
 	}
 	if signIn != nil {
-		cfg.SignIn = newOIDCRelay(signIn.Issuer, signIn.ClientID)
+		cfg.SignIn = newOIDCRelay(signIn.Issuer, signIn.ClientID, parsed.allowedOrigin)
 	}
 	return cfg, nil
 }

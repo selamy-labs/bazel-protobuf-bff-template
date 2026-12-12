@@ -8,3 +8,8 @@ output "serving" {
     max_instances  = local.inputs.bounds.max_instances
   }
 }
+
+output "domain_mapping_dns_records" {
+  description = "DNS records reported by the optional Cloud Run domain mapping for operator DNS setup; empty when unset."
+  value       = length(google_cloud_run_domain_mapping.bff) == 1 ? try(google_cloud_run_domain_mapping.bff[0].status[0].resource_records, []) : []
+}

@@ -192,3 +192,47 @@ run "same_origin_image_has_the_browser_client_and_one_origin" {
     error_message = "the image UI and RPC must use the validated same origin"
   }
 }
+
+run "domain_mapping_disabled_when_custom_hostname_is_empty" {
+  command = plan
+  variables {
+    inputs_file     = "../inputs/same-origin.inputs.json"
+    custom_hostname = ""
+  }
+  assert {
+    condition     = length(google_cloud_run_domain_mapping.bff) == 0
+    error_message = "no domain mapping may be planned when custom_hostname is empty"
+  }
+  assert {
+    condition     = length(output.domain_mapping_dns_records) == 0
+    error_message = "domain_mapping_dns_records must be empty when custom_hostname is empty"
+  }
+}
+
+run "domain_mapping_targets_bff_with_automatic_cert_when_configured" {
+  command = plan
+  variables {
+    inputs_file     = "../inputs/same-origin.inputs.json"
+    custom_hostname = "bff.example.invalid"
+  }
+  assert {
+    condition     = length(google_cloud_run_domain_mapping.bff) == 1
+    error_message = "exactly one Cloud Run domain mapping must be planned when custom_hostname is set"
+  }
+  assert {
+    condition     = google_cloud_run_domain_mapping.bff[0].name == "bff.example.invalid" && google_cloud_run_domain_mapping.bff[0].location == "example-region1" && google_cloud_run_domain_mapping.bff[0].project == "example-bff-hosted-000000"
+    error_message = "the domain mapping must use custom_hostname and the contract project and region"
+  }
+  assert {
+    condition     = google_cloud_run_domain_mapping.bff[0].metadata[0].namespace == "example-bff-hosted-000000"
+    error_message = "the domain mapping metadata namespace must match the contract project"
+  }
+  assert {
+    condition     = google_cloud_run_domain_mapping.bff[0].spec[0].route_name == "bff" && google_cloud_run_domain_mapping.bff[0].spec[0].certificate_mode == "AUTOMATIC"
+    error_message = "the domain mapping must target bff with an AUTOMATIC Google-managed certificate"
+  }
+  assert {
+    condition     = output.serving.allowed_origin == "https://bff.example.invalid"
+    error_message = "allowed_origin must equal https://<custom_hostname> when domain mapping is configured"
+  }
+}

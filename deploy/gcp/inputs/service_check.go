@@ -328,16 +328,20 @@ func verifyDeclaredResources(resources []any) error {
 		declared = append(declared, addr)
 	}
 	sort.Strings(declared)
-	expected := []string{
+	serviceOnly := []string{
 		"google_cloud_run_v2_service.bff",
 	}
-	if !slices.Equal(declared, expected) {
+	withDomainMapping := []string{
+		"google_cloud_run_domain_mapping.bff",
+		"google_cloud_run_v2_service.bff",
+	}
+	if !slices.Equal(declared, serviceOnly) && !slices.Equal(declared, withDomainMapping) {
 		return fmt.Errorf("offline: the resource graph is not the declared bff service resource")
 	}
 	return nil
 }
 
-func verifyPlannedResources(pvResources []any) error {
+func verifyPlannedResources(pvResources []any, customHostname string) error {
 	var planned []string
 	for _, item := range pvResources {
 		rMap, _ := item.(map[string]any)
@@ -348,10 +352,49 @@ func verifyPlannedResources(pvResources []any) error {
 	expected := []string{
 		"google_cloud_run_v2_service.bff",
 	}
+	if customHostname != "" {
+		expected = []string{
+			"google_cloud_run_domain_mapping.bff[0]",
+			"google_cloud_run_v2_service.bff",
+		}
+	}
 	if !slices.Equal(planned, expected) {
 		return fmt.Errorf("offline: the planned resource graph is not the declared bff service resource")
 	}
-	return verifyPublicBFFServiceLock(pvResources)
+	if err := verifyPublicBFFServiceLock(pvResources); err != nil {
+		return err
+	}
+	if customHostname != "" {
+		return verifyDomainMappingResource(pvResources, customHostname)
+	}
+	return nil
+}
+
+func verifyDomainMappingResource(pvResources []any, customHostname string) error {
+	for _, item := range pvResources {
+		rMap, _ := item.(map[string]any)
+		if rMap["address"] != "google_cloud_run_domain_mapping.bff[0]" {
+			continue
+		}
+		return checkDomainMappingValues(rMap["values"], customHostname)
+	}
+	return fmt.Errorf("offline: planned domain mapping resource is missing")
+}
+
+func checkDomainMappingValues(raw any, customHostname string) error {
+	vals, _ := raw.(map[string]any)
+	if vals["name"] != customHostname {
+		return fmt.Errorf("offline: domain mapping name %v does not match custom_hostname %q", vals["name"], customHostname)
+	}
+	specs, _ := vals["spec"].([]any)
+	if len(specs) != 1 {
+		return fmt.Errorf("offline: domain mapping spec is missing")
+	}
+	spec, _ := specs[0].(map[string]any)
+	if spec["route_name"] != "bff" || spec["certificate_mode"] != "AUTOMATIC" {
+		return fmt.Errorf("offline: domain mapping must target bff with AUTOMATIC certificate mode")
+	}
+	return nil
 }
 
 func verifyPublicBFFServiceLock(pvResources []any) error {
@@ -558,7 +601,7 @@ func verifyServingOutputKeys(val map[string]any) error {
 
 func verifyOutputNames(outputs map[string]any) error {
 	for k := range outputs {
-		if k != "serving" {
+		if k != "serving" && k != "domain_mapping_dns_records" {
 			return fmt.Errorf("offline: output %s consumes budget alert fields or is not authorized", k)
 		}
 	}
@@ -596,7 +639,10 @@ func verifyPlanOutputs(root, pv map[string]any) error {
 	if err := verifyServingOutputKeys(val); err != nil {
 		return err
 	}
-	return verifyNoBudgetStrings(cfgOutputs["serving"], servingPV)
+	if err := verifyNoBudgetStrings(cfgOutputs["serving"], servingPV); err != nil {
+		return err
+	}
+	return verifyNoBudgetStrings(cfgOutputs["domain_mapping_dns_records"], pvOutputs["domain_mapping_dns_records"])
 }
 
 func verifyProviderConfig(cfg map[string]any) error {
@@ -633,7 +679,7 @@ func verifySinglePlan(plan map[string]any) error {
 	pv, _ := plan["planned_values"].(map[string]any)
 	pvRoot, _ := pv["root_module"].(map[string]any)
 	pvRawRes, _ := pvRoot["resources"].([]any)
-	if err := verifyPlannedResources(pvRawRes); err != nil {
+	if err := verifyPlannedResources(pvRawRes, getPlanCustomHostname(plan)); err != nil {
 		return err
 	}
 	if err := verifyServiceBoundsWiring(rawRes); err != nil {
@@ -643,6 +689,19 @@ func verifySinglePlan(plan map[string]any) error {
 		return err
 	}
 	return verifyProviderConfig(cfg)
+}
+
+func getPlanCustomHostname(plan map[string]any) string {
+	vars, ok := plan["variables"].(map[string]any)
+	if !ok {
+		return ""
+	}
+	host, ok := vars["custom_hostname"].(map[string]any)
+	if !ok {
+		return ""
+	}
+	val, _ := host["value"].(string)
+	return val
 }
 
 func getPlanInputsFile(plan map[string]any) string {

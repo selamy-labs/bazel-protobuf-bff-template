@@ -27,12 +27,29 @@ type browserConfiguration struct {
 }
 
 type oidcRelay struct {
-	issuer, clientID string
-	client           *http.Client
+	issuer, clientID, allowedOrigin string
+	client                          *http.Client
 }
 
-func newOIDCRelay(issuer, clientID string) *oidcRelay {
-	return &oidcRelay{issuer: issuer, clientID: clientID, client: &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+func newOIDCRelay(issuer, clientID, allowedOrigin string) *oidcRelay {
+	return &oidcRelay{issuer: issuer, clientID: clientID, allowedOrigin: allowedOrigin, client: &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+}
+
+func parseExactOrigin(raw string) (*url.URL, bool) {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return nil, false
+	}
+	return parsed, parsed.Scheme == "http" || parsed.Scheme == "https"
+}
+
+func validRedirectURI(redirectURI, allowedOrigin string) bool {
+	origin, ok := parseExactOrigin(allowedOrigin)
+	target, err := url.Parse(redirectURI)
+	if !ok || err != nil || target.User != nil || target.RawQuery != "" || target.Fragment != "" {
+		return false
+	}
+	return target.Scheme == origin.Scheme && target.Host == origin.Host && strings.HasPrefix(target.Path, "/")
 }
 
 func validOIDCEndpoint(raw any) (string, bool) {
@@ -82,7 +99,8 @@ func (r *oidcRelay) Discover(ctx context.Context) (string, string, error) {
 
 func (r *oidcRelay) Exchange(ctx context.Context, code, redirectURI, clientID, codeVerifier string) (string, error) {
 	if r.clientID == "" || clientID != r.clientID ||
-		strings.TrimSpace(code) == "" || strings.TrimSpace(redirectURI) == "" || strings.TrimSpace(codeVerifier) == "" {
+		strings.TrimSpace(code) == "" || strings.TrimSpace(codeVerifier) == "" ||
+		!validRedirectURI(redirectURI, r.allowedOrigin) {
 		return "", errors.New("token exchange rejected")
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
