@@ -71,15 +71,28 @@ for pair in "foundation:$foundation_dir" "cd:$cd_dir"; do
 done
 
 # Composition control: verify default foundation dev_service_name and contract_v1 compose directly
-# with deploy/gcp/service/main.tf and deploy/gcp/inputs:validate.
-python3 -B - "$foundation_dir/variables.tf" "$service_main_tf" "$same_origin_inputs" "$inputs_validator" "$work/composed.inputs.json" "$work/effective.inputs.json" <<'PY'
+# with deploy/gcp/service/main.tf and deploy/gcp/inputs:validate, and verify foundation declares
+# zero secret versions and grants Secret Manager access exclusively to the runtime service account.
+python3 -B - "$foundation_dir" "$service_main_tf" "$same_origin_inputs" "$inputs_validator" "$work/composed.inputs.json" "$work/effective.inputs.json" <<'PY'
 import json, re, subprocess, sys
 from pathlib import Path
 
-vars_tf = Path(sys.argv[1]).read_text(encoding="utf-8")
+foundation_dir = Path(sys.argv[1])
+vars_tf = (foundation_dir / "variables.tf").read_text(encoding="utf-8")
 service_tf = Path(sys.argv[2]).read_text(encoding="utf-8")
 base_inputs = json.loads(Path(sys.argv[3]).read_text(encoding="utf-8"))
 validator, raw_inputs, eff_inputs = sys.argv[4], Path(sys.argv[5]), Path(sys.argv[6])
+
+for tf_path in sorted(foundation_dir.glob("*.tf")):
+    tf_text = tf_path.read_text(encoding="utf-8")
+    if re.search(r'resource\s+"google_secret_manager_secret_version"', tf_text):
+        raise SystemExit(f"forbidden google_secret_manager_secret_version resource in {tf_path.name}")
+    for iam_block in re.finditer(r'resource\s+"google_secret_manager_secret_iam_[^"]+"\s+"[^"]+"\s*\{([^}]*)\}', tf_text, re.S):
+        body = iam_block.group(1)
+        if 'roles/secretmanager.secretAccessor' not in body or 'google_service_account.runtime.email' not in body:
+            raise SystemExit(f"Secret Manager IAM binding in {tf_path.name} must grant secretAccessor to runtime SA only")
+        if 'release_publisher' in body or 'dev_deployer' in body:
+            raise SystemExit(f"Secret Manager IAM binding in {tf_path.name} must never grant publisher or deployer access")
 
 dev_match = re.search(r'variable\s+"dev_service_name"\s*\{[^}]*default\s*=\s*"([^"]+)"', vars_tf, re.S)
 svc_match = re.search(r'resource\s+"google_cloud_run_v2_service"\s+"bff"\s*\{[^}]*\bname\s*=\s*"([^"]+)"', service_tf, re.S)

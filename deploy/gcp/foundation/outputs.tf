@@ -43,6 +43,11 @@ output "dev_service_name" {
   value       = var.dev_service_name
 }
 
+output "dev_secret_ids" {
+  description = "Sorted empty Secret Manager secret container IDs provisioned for bff-runtime in the dedicated dev project."
+  value       = sort(keys(google_secret_manager_secret.dev_runtime))
+}
+
 output "contract_v1" {
   description = "Versioned output contract matching deploy/gcp/inputs/contract.schema.json."
   value = {

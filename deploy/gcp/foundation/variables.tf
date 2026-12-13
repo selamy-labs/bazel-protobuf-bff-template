@@ -90,3 +90,16 @@ variable "dev_service_name" {
     error_message = "dev_service_name must be a valid Cloud Run service name."
   }
 }
+
+variable "dev_secret_ids" {
+  type        = set(string)
+  description = "Empty Secret Manager secret container IDs provisioned in the dedicated DEV project with read-only access for bff-runtime only (docs/dev-real-dependencies.md). Values are added out-of-band by the project owner / operator; set to [] to omit DEV containers."
+  default = [
+    "bff-dev-oidc-client-secret",
+    "bff-dev-oidc-webhook-secret",
+  ]
+  validation {
+    condition     = alltrue([for id in var.dev_secret_ids : can(regex("^[a-z][a-z0-9-]{1,62}[a-z0-9]$", id))])
+    error_message = "Each dev_secret_ids entry must be a lowercase Secret Manager secret ID (3-64 characters: letters, digits, hyphens)."
+  }
+}
