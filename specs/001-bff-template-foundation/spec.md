@@ -433,7 +433,7 @@ honest (pins, schema checks, suppression ban, single CI aggregate).
 ## Explicitly Out of Scope / Deferred
 
 - Remote cache, remote build execution or any hosted build service.
-- Host configuration of any kind, and a healthy production deployment until a real verifier exists.
+- Host configuration of any kind, and a healthy production deployment until a real verifier exists. (Superseded (2026-12-08): hosted DEV and production use the real OIDC/JWKS verifier in `bff/adapters/identity/oidc`, real object storage in `bff/adapters/store/object`, scale-to-zero Cloud Run defaults, and empty Secret Manager containers populated out-of-band by an operator; live apply remains behind operator gates.)
 - Multiworker orchestration, Batch runtime, agent platform or cloud control plane.
 - Domain services, background workflows, data aggregation and migration/cutover. These are
   product-specific.
@@ -442,6 +442,17 @@ honest (pins, schema checks, suppression ban, single CI aggregate).
   installing Apps, paid cloud runs.
 - Implementing the upstream #25/#20 prek adapters, #26 policy-diff contract or #27 evidence format
   inside this repository; this repository consumes them when released (see issue map).
+
+## Record Reconciliation and Hosted DEV Policy (2026-12-08)
+
+- **Mockup storage**: Mockups live ONLY in release artifacts external to tracked git source trees (no committed PNG or ZIP mockups).
+  - Source (2026-12-08): "Mockups live only in release artifacts; never commit PNG or ZIP mockups."
+- **Hosted DEV parity**: Hosted DEV matches production visually and functionally (zero UAT pill, zero test banner, zero form footers, zero fake sign-in).
+  - Source (2026-12-08): "Hosted DEV matches production: zero UAT pill, test banner, or form footers."
+- **Hosted DEV real dependencies**: Hosted DEV uses real OIDC/JWKS IdP verification behind the BFF, a real object store, scale-to-zero Cloud Run defaults, and empty Secret Manager containers populated out-of-band by an operator; `//tools/dev` (`bff-dev`, `test-identity`) is strictly loopback local development only.
+  - Source (2026-12-08): "Hosted DEV uses real dependencies; loopback dev harness stays local only."
+- **Same-PR record updates**: Any PR changing behavior, scope, decisions, or design updates stale PRDs, specs (`specs/`), architecture/design docs, ADRs, and mockup manifests in the same PR (or states in its PR body why no record changes).
+  - Source (2026-12-08): "Update stale specs, docs, ADRs, and mockup manifests in the same PR."
 
 ## Assumptions
 

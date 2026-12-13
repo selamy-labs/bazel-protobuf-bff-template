@@ -10,7 +10,7 @@ ticked only when the named witness passes in the verifier; a ticked box is a rec
 - [x] T001 Spec, research, plan, tasks, matrix, framework deltas. **Spec** all. **Parent** T090. **Witness** Review
 - [x] T002 Pin prek through the multitool lock. **Needs** T001. **Spec** FR-015. **Parent** T003, T056. **Witness** `toolchain-fixtures`, T013
 - [x] T003 nogo vet and staticcheck through x/tools 0.52.0. **Needs** T001. **Spec** FR-016. **Parent** T091. **Witness** `analysis-fixture` in `toolchain-fixtures` (root and quality module)
-- [x] T004 Pin ESLint and Prettier; `lint-ts`, `format-ts`; re-witness S002 spellings against pinned ESLint. **Needs** T001. **Spec** FR-017. **Parent** T047, T054. **Witness** `//web:eslint_test`, `//quality/checks/suppression:eslint_witness_test`
+- [x] T004 Pin ESLint and Prettier; `lint-ts`, `format-ts`; re-witness S002 spellings against pinned ESLint. **Needs** T001. **Spec** FR-017. **Parent** T047, T054. **Witness** `//web/lint:eslint_test`, `//web/lint:eslint_witness_test` (Superseded (2026-12-08): targets landed under `web/lint/BUILD.bazel`)
 - [x] T005 Go binaries are static under the cgo-off configuration. **Needs** T001. **Spec** FR-020. **Parent** FR-025. **Witness** `//bff/cmd:binaries_test`, with a dynamic control
 - [x] T006 Registry schema, instance, validation. **Needs** T001. **Spec** FR-001, FR-002, FR-018. **Parent** T045, T050. **Witness** `@bff_template_quality//runner:runner_test`
 - [x] T007 Results, exit codes, diagnostics, receipts. **Needs** T006. **Spec** FR-006, FR-007, FR-008. **Parent** T044, T053. **Witness** `runner_test`

@@ -522,6 +522,149 @@ class CitedPathsTest(unittest.TestCase):
         )
         assert "; 3 findings" in failed.stdout
 
+    def test_planted_violation_completed_spec_task_missing_bazel_target_and_path(self) -> None:
+        write_file(self.root, "BUILD.bazel", 'filegroup(name = "root_target", srcs = ["README.md"])\n')
+        write_file(
+            self.root,
+            "tools/BUILD.bazel",
+            'sh_test(name = "tools", srcs = ["run.sh"])\nsh_test(name = "run_test", srcs = ["run.sh"])\n',
+        )
+        write_file(
+            self.root,
+            "specs/002-demo/tasks.md",
+            (
+                "# Tasks\n\n"
+                "- [x] T001 Real targets `//:root_target`, `//tools`, `//tools:run_test`, `//tools/...`, tools/run.sh\n"
+                "- [ ] T002 Open task may reference planned `//future/pkg:not_built_yet`\n"
+            ),
+        )
+        clean = self.run_py()
+        assert clean.returncode == 0, clean.stdout + clean.stderr
+
+        # Plant ghost Bazel targets and a missing bare file path inside completed tasks.
+        write_file(
+            self.root,
+            "specs/002-demo/tasks.md",
+            (
+                "# Tasks\n\n"
+                "- [x] T001 Ghost target `//tools:ghost_test`\n"
+                "- [x] T002 Ghost package `//missing_pkg:some_test`\n"
+                "- [x] T003 Ghost wildcard `//missing_tree/...`\n"
+                "- [x] T004 Ghost bare path tools/missing_script.sh\n"
+            ),
+        )
+        failed = self.run_py()
+        assert failed.returncode == 1, failed.stdout + failed.stderr
+        assert (
+            "cited-paths specs/002-demo/tasks.md:3: completed task cites missing Bazel target '//tools:ghost_test'"
+            in failed.stdout
+        )
+        assert (
+            "cited-paths specs/002-demo/tasks.md:4: completed task cites missing Bazel package "
+            "'//missing_pkg:some_test'" in failed.stdout
+        )
+        assert (
+            "cited-paths specs/002-demo/tasks.md:5: completed task cites missing Bazel package tree "
+            "'//missing_tree/...'" in failed.stdout
+        )
+        assert (
+            "cited-paths specs/002-demo/tasks.md:6: completed task cites missing path 'tools/missing_script.sh'"
+            in failed.stdout
+        )
+        assert "; 4 findings" in failed.stdout
+
+    def test_planted_violation_banned_active_requirements_and_exemptions(self) -> None:
+        write_file(
+            self.root,
+            "docs/parity.md",
+            (
+                "# DEV Parity\n\n"
+                "Hosted DEV matches production (zero UAT pill, zero test banner, zero fake sign-in).\n"
+                "A fake sign-in is forbidden in hosted DEV; do not render a test banner.\n"
+                "Superseded (2026-12-08): Earlier drafts required a UAT pill, test banner, and fake sign-in.\n"
+            ),
+        )
+        clean = self.run_py()
+        assert clean.returncode == 0, clean.stdout + clean.stderr
+
+        # Plant active (non-superseded, non-prohibition) requirements in docs/** and specs/**.
+        write_file(
+            self.root,
+            "docs/parity.md",
+            (
+                "# DEV Parity\n\n"
+                "Hosted DEV must render a UAT pill in the top bar; never hide it.\n"
+                "Display a test banner across DEV screens.\n"
+            ),
+        )
+        write_file(
+            self.root,
+            "specs/001-demo/spec.md",
+            "# Spec 001\n\n- **FR-099**: Hosted DEV MUST provide a fake sign-in button.\n",
+        )
+        failed = self.run_py()
+        assert failed.returncode == 1, failed.stdout + failed.stderr
+        assert "cited-paths docs/parity.md:3: banned active requirement 'UAT pill'" in failed.stdout
+        assert "cited-paths docs/parity.md:4: banned active requirement 'test banner'" in failed.stdout
+        assert "cited-paths specs/001-demo/spec.md:3: banned active requirement 'fake sign-in'" in failed.stdout
+        assert "; 3 findings" in failed.stdout
+
+    def test_planted_violation_local_mockup_binary_citations_and_release_exemptions(self) -> None:
+        write_file(self.root, "docs/media/local-demo.gif", "GIF89a")
+        write_file(
+            self.root,
+            "docs/mockups.md",
+            (
+                "# Mockups\n\n"
+                "Release pack: [mockups.zip](https://github.com/example/repo/releases/download/v1.0.0/mockups.zip).\n"
+                "Release frame: `https://github.com/example/repo/releases/download/v1.0.0/frames/01-home.png`.\n"
+                "Local demo recording: ![Local demo](media/local-demo.gif).\n"
+                "Never commit docs/mockup/frames/01-home.png or docs/mockups/pack.zip.\n"
+                "Superseded (2026-12-08): Older notes referenced frames/legacy.png locally.\n"
+            ),
+        )
+        clean = self.run_py()
+        assert clean.returncode == 0, clean.stdout + clean.stderr
+
+        # Plant committed local mockup binaries AND active citations (link, backtick, bare).
+        write_file(self.root, "docs/mockup/frames/01-home.png", "PNG")
+        write_file(self.root, "docs/mockups/pack.zip", "PK")
+        write_file(self.root, "frames/login.webp", "WEBP")
+        write_file(
+            self.root,
+            "docs/mockups.md",
+            (
+                "# Mockups\n\n"
+                "![Home](mockup/frames/01-home.png)\n"
+                "Download bundle `docs/mockups/pack.zip`.\n"
+                "Preview frame frames/login.webp directly.\n"
+            ),
+        )
+        failed = self.run_py()
+        assert failed.returncode == 1, failed.stdout + failed.stderr
+        assert (
+            "cited-paths docs/mockups.md:3: non-release local mockup binary citation 'mockup/frames/01-home.png'"
+            in failed.stdout
+        )
+        assert (
+            "cited-paths docs/mockups.md:4: non-release local mockup binary citation 'docs/mockups/pack.zip'"
+            in failed.stdout
+        )
+        assert (
+            "cited-paths docs/mockups.md:5: non-release local mockup binary citation 'frames/login.webp'"
+            in failed.stdout
+        )
+        assert "; 3 findings" in failed.stdout
+
+        # Removing the frame asset also fails missing-cited-path detection.
+        (self.root / "docs/mockup/frames/01-home.png").unlink()
+        missing = self.run_py()
+        assert missing.returncode == 1, missing.stdout + missing.stderr
+        assert (
+            "cited-paths docs/mockups.md:3: missing cited path 'mockup/frames/01-home.png' "
+            "(resolved: 'docs/mockup/frames/01-home.png')" in missing.stdout
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

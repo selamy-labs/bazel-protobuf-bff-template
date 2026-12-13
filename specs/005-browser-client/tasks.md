@@ -8,7 +8,7 @@ tasks. Boxes are ticked only when the named witness passes in the verifier.
 
 - [x] T001 Pin Chromium and its library closure. **Spec** FR-006. **Parent** T030, FR-025. **Witness** `//web/e2e:browser_smoke_test`
 - [x] T002 Pin React, Vite, connect-web, Playwright. **Spec** FR-006. **Parent** T039. **Witness** `lock_fixture.sh`
-- [x] T003 `web/client`: transport, credentials, error mapping, tests. **Needs** T002. **Spec** FR-001, FR-003, FR-004. **Parent** T031, T039, FR-001. **Witness** `//web/client:errors_test`
+- [x] T003 `web/client`: transport, credentials, error mapping, tests. **Needs** T002. **Spec** FR-001, FR-003, FR-004. **Parent** T031, T039, FR-001. **Witness** `//web/client:client_unit_test` (Superseded (2026-12-08): target landed as `//web/client:client_unit_test`)
 - [x] T004 `web/app`: form, lookup, builds. **Needs** T003. **Spec** FR-001, FR-008. **Parent** T039, FR-001. **Witness** `//web/e2e:notes_e2e_test`, `//web/app:bundle_test`
 - [x] T005 `web/serve` static server. **Needs** T004. **Spec** FR-005. **Parent** T039. **Witness** `//web/e2e:notes_e2e_test`
 - [x] T006 Specs for every scenario. **Needs** T001, T005. **Spec** FR-002, FR-004, FR-005. **Parent** T032, FR-008. **Witness** `//web/e2e:notes_e2e_test`

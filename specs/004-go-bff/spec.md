@@ -150,6 +150,8 @@ the response headers.
   header. Cookies MUST NOT authenticate.
 - **FR-009**: Test identity MUST be labeled, MUST need explicit dev mode, and MUST NOT be accepted or
   linkable in a production configuration.
+  - Superseded (2026-12-08): "dev mode" (`bff-dev`, `test-identity`) is strictly loopback local development only (`//tools/dev`), never hosted DEV; hosted DEV runs `//bff/cmd/bff` with real OIDC/JWKS verification and matches production visually and functionally (zero UAT pill, zero test banner, zero form footers, zero fake sign-in).
+  - Source (2026-12-08): "Hosted DEV uses real dependencies; loopback dev harness stays local only."
 - **FR-010**: Production mode MUST refuse to start without a configured verifier. No
   success-returning production stub and no identity provider integration may ship.
 - **FR-011**: Test identity and fault injection MUST be absent from the production binary's
@@ -180,8 +182,8 @@ the response headers.
 
 ## Assumptions
 
-- A verifier is an interface an adopter implements. This repository ships no implementation of it.
-- The test credential is `Authorization: Bearer test-identity.<subject>`, accepted only in dev mode.
-- The in-memory store is the only adapter, and data does not survive a restart.
+- A verifier is an interface an adopter implements. This repository ships no implementation of it. (Superseded (2026-12-08): real OIDC/JWKS verifier landed in `bff/adapters/identity/oidc` for hosted DEV and production.)
+- The test credential is `Authorization: Bearer test-identity.<subject>`, accepted only in dev mode. (Superseded (2026-12-08): loopback local development `//tools/dev` only, never hosted DEV.)
+- The in-memory store is the only adapter, and data does not survive a restart. (Superseded (2026-12-08): local file store in `bff/adapters/store/local` and real object store in `bff/adapters/store/object` landed behind `ports.Store`; hosted DEV uses the real object store.)
 - Request bodies are limited to 64 KiB, which fits a maximum note.
 - Limits carried from M1 and M2 still apply. macOS and hosted CI remain unverified.

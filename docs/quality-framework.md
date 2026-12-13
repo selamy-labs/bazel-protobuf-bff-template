@@ -72,6 +72,20 @@ Fixes must not lower floors, widen exclusions, suppress diagnostics, bypass hook
 
 Cloud deployment and worker integration remain optional profiles. No remote cache, paid build service, Batch runtime or multiworker platform is necessary to prove this starter. An optional GCP profile uses declarative bootstrap and Cloud Build CD; actual deployment and IAM changes remain operator actions.
 
+## Record reconciliation and hosted DEV parity (2026-12-08)
+
+Decision record 2026-12-08 adds four standing architectural and hygiene controls enforced across template records and `tools/checks/cited_paths.py`:
+
+- **Standing same-PR record rule**: Any PR changing behavior, scope, decisions, or design updates stale PRDs, specs (`specs/`), architecture/design docs, ADRs, and mockup manifests in the same PR (or states in its PR body why no record changes).
+  - Source (2026-12-08): "Update stale specs, docs, ADRs, and mockup manifests in the same PR."
+- **Hosted DEV visual and functional parity**: Hosted DEV matches production visually and functionally (zero UAT pill, zero test banner, zero form footers, zero fake sign-in).
+  - Source (2026-12-08): "Hosted DEV matches production: zero UAT pill, test banner, or form footers."
+- **Hosted DEV real dependencies**: Hosted DEV uses real dependencies (real OIDC/JWKS IdP verifier behind BFF, real object store, scale-to-zero Cloud Run defaults, empty Secret Manager containers populated out-of-band by operator); `//tools/dev` (`bff-dev`, `test-identity`) is strictly loopback local development only.
+  - Source (2026-12-08): "Hosted DEV uses real dependencies; loopback dev harness stays local only."
+- **Release-artifact-only mockup storage**: Mockups live ONLY in release artifacts external to tracked git source trees (no committed PNG or ZIP mockups).
+  - Source (2026-12-08): "Mockups live only in release artifacts; never commit PNG or ZIP mockups."
+- **Automated enforcement (`tools/checks/cited_paths.py`)**: Rejects missing cited repo paths, ghost Bazel targets or file paths inside completed `- [x]` tasks in `specs/*/tasks.md`, active non-superseded requirements for a UAT pill, test banner, or fake sign-in, and active local repo mockup binary citations (`.png`/`.jpg`/`.jpeg`/`.webp`/`.zip` under `mockup` or `frames`).
+
 ## Sources and boundaries
 
 The original engineering motivation was to make prerequisites executable, keep speculative surface out of production code, and give repair loops a clear failure signal at normal commit/push boundaries. These are design goals; they do not make bypassable hooks a security boundary or let static analysis prove architectural necessity.

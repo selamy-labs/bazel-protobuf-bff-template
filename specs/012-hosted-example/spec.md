@@ -17,6 +17,20 @@ legacy `example.inputs.json` remains the optional Pages fixture. Offline source 
 actual-container CI and final delivery qualification remain open. Nothing here changes
 Cloud Build digest promotion, exact saved-plan approval, production authority or live status.
 
+## Hosted DEV parity and real-dependency amendment (2026-12-08)
+
+Decision record 2026-12-08 reconciles hosted DEV, local loopback development, mockup storage, and record updates while preserving all FR-001–FR-024, US1–US5, and SC-001–SC-006 identifiers intact:
+
+- **Superseded (2026-12-08)**: Any reading of FR-006, FR-007, FR-021, or the Edge Cases below that permits hosted DEV to run with an in-memory store, fake sign-in, UAT pill, test banner, form footers, committed mockup binaries, or `bff-dev`/`test-identity`.
+- **Hosted DEV visual and functional parity**: Hosted DEV matches production visually and functionally (zero UAT pill, zero test banner, zero form footers, zero fake sign-in).
+  - Source (2026-12-08): "Hosted DEV matches production: zero UAT pill, test banner, or form footers."
+- **Hosted DEV real dependencies vs. loopback local harness**: Hosted DEV runs the production image (`//bff/cmd/bff:image`) with real dependencies — real OIDC/JWKS identity provider verification behind the BFF (`bff/adapters/identity/oidc`), real object storage (`bff/adapters/store/object`), scale-to-zero Cloud Run defaults (`min_instance_count = 0` in `deploy/gcp/service/main.tf`), and empty Secret Manager containers populated out-of-band by an operator. `//tools/dev` (`bff-dev`, `test-identity`) is strictly loopback local development only (US5 / FR-020–FR-024).
+  - Source (2026-12-08): "Hosted DEV uses real dependencies; loopback dev harness stays local only."
+- **Release-artifact-only mockup storage**: Design mockups live ONLY in release artifacts external to tracked git source trees (no committed PNG or ZIP mockups). `docs/media/local-demo.gif` (FR-024) remains strictly the single README local-demo recording, not a committed mockup set.
+  - Source (2026-12-08): "Mockups live only in release artifacts; never commit PNG or ZIP mockups."
+- **Standing same-PR record rule**: Any PR changing behavior, scope, decisions, or design updates stale PRDs, specs (`specs/`), architecture/design docs, ADRs, and mockup manifests in the same PR (or states in its PR body why no record changes).
+  - Source (2026-12-08): "Update stale specs, docs, ADRs, and mockup manifests in the same PR."
+
 ## Clarifications
 
 ### Session 2026-11-01
@@ -92,7 +106,7 @@ A developer on a supported host runs one documented command and gets the backend
 
 - The frontend reaches a backend whose origin is not the exact allowed one: the browser flow fails, and the evidence says so; no wildcard is added.
 - The image digest in the inputs is not the one spec 009's verifier recorded: the deployment is refused by the digest check, not rebuilt.
-- Persistence is in-memory today: the example states that notes do not survive a revision change, and a persistent store is an adopter's port, not this feature's.
+- Persistence is in-memory today: the example states that notes do not survive a revision change, and a persistent store is an adopter's port, not this feature's. (Superseded (2026-12-08): hosted DEV uses the real object store adapter in `bff/adapters/store/object` behind `ports.Store`; see FR-017 and the 2026-12-08 amendment above.)
 
 ## Requirements _(mandatory)_
 
@@ -114,7 +128,7 @@ A developer on a supported host runs one documented command and gets the backend
 - **FR-018**: The container port and the server address MUST agree at the configuration funnel: the server reads `PORT` as Cloud Run's contract requires, binds `0.0.0.0` in production, keeps dev on loopback only, and a non-default port is tested.
 - **FR-019**: The frontend base path and the RPC base URL MUST be independent inputs (a Pages project site has a path, and the browser origin is the host alone); the tests MUST cover the preflight, a blocked foreign origin, an authenticated call, error and status accessibility, reload and deep link, logout and cancellation, and log redaction of tokens and subjects.
 - **FR-020**: The local demo MUST be one documented command (`tools/bootstrap/bazel.sh run //tools/dev`) that starts the real backend and the real page through the generated client, with a typed local profile declared once at the top boundary (ports, origin, persistence, data seed, sign-in), every needed local dependency pinned and fetched by the build, the working URLs printed, and an actionable error for a port in use or an invalid value before anything else starts; no GCP credential or project is a prerequisite.
-- **FR-021**: The local sign-in MUST be usable and local (the development identity on loopback, as today, or a local issuer behind the same `identity.Verifier` port), and the production and test identities MUST NOT be weakened: production still refuses to start without a verifier and the test identity stays absent from the production bundle.
+- **FR-021**: The local sign-in MUST be usable and local (the development identity on loopback, as today, or a local issuer behind the same `identity.Verifier` port), and the production and test identities MUST NOT be weakened: production still refuses to start without a verifier and the test identity stays absent from the production bundle. (Clarified (2026-12-08): `//tools/dev` (`bff-dev`, `test-identity`) is strictly loopback local development only; hosted DEV uses real OIDC/JWKS verification and matches production visually and functionally with zero UAT pill, zero test banner, zero form footers, and zero fake sign-in.)
 - **FR-022**: The local persistence, restart and reset semantics MUST be stated and witnessed: which store the profile selects, what survives a restart, how reset clears it; the local store adapters MUST pass the same `ports.Store` contract suite as the hosted ones; a process the command started MUST be stopped when it stops, and nothing it did not start is touched.
 - **FR-023**: The local demo's evidence MUST name the revision, the command, the measured startup time, the logs and the limitations, on the supported Linux profile; macOS stays unverified until an independent native run records it, and the initial pinned acquisition may need the network, so no offline cold start is claimed.
 - **FR-024**: The repository MUST carry one small animated GIF of the real local frontend working against the real local backend through the generated APIs (synthetic local sign-in, create, read, reload), labeled as the LOCAL demo and rendered inline in the README; it is recorded only after the chosen local UI is integrated, from the running stack, by a pinned maintained regeneration command whose configuration names the application revision, and it is regenerated on a material UI change; the raw capture and logs stay outside the repository; no mocked UI, no hosted claim, no stock or generated imagery, no paid tool, no private context; its frames, playback and the README rendering are verified after publication.

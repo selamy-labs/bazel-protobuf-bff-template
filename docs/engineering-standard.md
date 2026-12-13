@@ -218,3 +218,18 @@ Status values: **enforced** (`enforced by a gate`), **practised** (`practised bu
 1. **Python quality-gate parity (Rows 4, 10, 11, 14)**: Python carries `5,833` first-party lines across release gates, Cloud Build CD guards, runtime-evidence verifiers, Connect codegen, and reference CLI/TUI clients, yet enforces only `ruff` (`E,F,W,I,B,UP`). It has **zero** type-checking gate (`mypy --strict`), **zero** complexity ceiling (`radon` max `14`, `8` functions `>10`), **zero** property testing (`hypothesis`), **zero** duplication check, **zero** vulnerability scan, and **zero** mutation testing (`mutmut`).
 2. **Test-standard & mutation enforcement gap (Rows 2, 3, 4, 11)**: `docs/quality/test-standard.md` declares AAA, one assertion per test case, property testing by default, and ratcheting mutation floors as canonical policy, yet `62%`–`77%` of Go/TS/Python tests have multiple assertions, `35/41` Go packages (`85.4%`) plus all TS and Python code lack mutation gates, and high-risk boundary packages (`bff/adapters/identity/oidc`, `bff/transport`, `bff/telemetry`, `deploy/gcp/inputs`, `web/app/signin/oidc.ts`, `tools/release/verify_handoff.py`) have zero property tests.
 3. **Static-analysis & reachability blind spots (Rows 1, 7, 9, 12, 13)**: Go lacks `exhaustive`, `gosec`, `nestif`/`revive` early-return, and whole-program `deadcode`; TypeScript lacks `eslint` at `pre-commit`, cognitive complexity (`sonarjs`), `switch-exhaustiveness-check`, and `knip` (`18` unimported exports); OpenTofu lacks `tflint`/`trivy`; and Bazel lacks an `unused_targets` reachability gate (`269` rule targets).
+
+---
+
+## Record Hygiene and Hosted DEV Parity Policy (2026-12-08)
+
+In addition to the 14 code-quality rows above, decision record 2026-12-08 establishes four standing repository policies:
+
+1. **Standing same-PR record updates**: Any PR changing behavior, scope, decisions, or design updates stale PRDs, specs (`specs/`), architecture/design docs, ADRs, and mockup manifests in the same PR (or states in its PR body why no record changes).
+   - Source (2026-12-08): "Update stale specs, docs, ADRs, and mockup manifests in the same PR."
+2. **Hosted DEV visual and functional parity**: Hosted DEV matches production visually and functionally (zero UAT pill, zero test banner, zero form footers, zero fake sign-in).
+   - Source (2026-12-08): "Hosted DEV matches production: zero UAT pill, test banner, or form footers."
+3. **Hosted DEV real dependencies**: Hosted DEV runs real OIDC/JWKS IdP verification behind the BFF, real object storage, scale-to-zero Cloud Run defaults, and empty Secret Manager containers populated out-of-band by an operator; `//tools/dev` (`bff-dev`, `test-identity`) stays strictly loopback local development only.
+   - Source (2026-12-08): "Hosted DEV uses real dependencies; loopback dev harness stays local only."
+4. **Release-artifact-only mockup storage**: Mockups live ONLY in release artifacts external to tracked git source trees (no committed PNG or ZIP mockups). `tools/checks/cited_paths.py` enforces cited path existence, completed-task Bazel target existence, prohibition of active UAT pill / test banner / fake sign-in requirements, and prohibition of local repo mockup binary citations.
+   - Source (2026-12-08): "Mockups live only in release artifacts; never commit PNG or ZIP mockups."
