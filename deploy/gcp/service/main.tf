@@ -12,6 +12,9 @@ locals {
   # The revision of the digest served, which the service reports in its telemetry. A rollback serves the previous
   # digest while image.source_revision still names the newer one, so the release's own revision is read there.
   serving_revision = local.inputs.release.serving_digest == local.inputs.image.digest ? local.inputs.image.source_revision : local.inputs.release.previous_revision
+  # Optional custom hostname mapped directly to Cloud Run with a Google-managed certificate (no load balancer or
+  # static IP); empty leaves domain mapping disabled.
+  custom_hostname = var.custom_hostname != "" ? var.custom_hostname : try(local.inputs.runtime.custom_hostname, "")
 }
 
 resource "google_cloud_run_v2_service" "bff" {
@@ -97,3 +100,28 @@ resource "google_cloud_run_v2_service" "bff" {
 
 # The browser reaches the BFF without allUsers IAM (prohibited by org policy) or IAP; the
 # service sets invoker_iam_disabled = true and verifies every bearer token itself (Row 77 / Row 95).
+
+# Optional Cloud Run domain mapping with a Google-managed TLS certificate ($0.00/mo idle; no load balancer
+# or static IP). Enabled only when custom_hostname is supplied and matches runtime.allowed_origin.
+resource "google_cloud_run_domain_mapping" "bff" {
+  count    = local.custom_hostname != "" ? 1 : 0
+  location = local.inputs.contract.region
+  name     = local.custom_hostname
+  project  = local.inputs.contract.project_id
+
+  metadata {
+    namespace = local.inputs.contract.project_id
+  }
+
+  spec {
+    route_name       = google_cloud_run_v2_service.bff.name
+    certificate_mode = "AUTOMATIC"
+  }
+
+  lifecycle {
+    precondition {
+      condition     = local.inputs.runtime.allowed_origin == "https://${local.custom_hostname}"
+      error_message = "runtime.allowed_origin must equal https://<custom_hostname> when custom_hostname is set."
+    }
+  }
+}

@@ -2858,3 +2858,107 @@ func TestCheckOwnerInvokerIAMLockPolicyData(t *testing.T) {
 		}
 	}
 }
+
+func makeDomainMappingPlan(inputsFile, customHostname string) map[string]any {
+	plan := makeValidTestPlan(inputsFile)
+	plan["variables"].(map[string]any)["custom_hostname"] = map[string]any{"value": customHostname}
+	root := plan["configuration"].(map[string]any)["root_module"].(map[string]any)
+	root["resources"] = append(root["resources"].([]any), map[string]any{
+		"mode":    "managed",
+		"address": "google_cloud_run_domain_mapping.bff",
+	})
+	root["outputs"].(map[string]any)["domain_mapping_dns_records"] = map[string]any{}
+	pv := plan["planned_values"].(map[string]any)
+	pv["outputs"].(map[string]any)["domain_mapping_dns_records"] = map[string]any{"value": []any{}}
+	if customHostname != "" {
+		pvRoot := pv["root_module"].(map[string]any)
+		pvRoot["resources"] = append(pvRoot["resources"].([]any), map[string]any{
+			"address": "google_cloud_run_domain_mapping.bff[0]",
+			"values": map[string]any{
+				"name": customHostname,
+				"spec": []any{map[string]any{"route_name": "bff", "certificate_mode": "AUTOMATIC"}},
+			},
+		})
+	}
+	return plan
+}
+
+func TestCheckTestStreamDomainMapping(t *testing.T) {
+	dir := t.TempDir()
+	validSummary := `{"type": "test_summary", "test_summary": {"status": "pass", "passed": 11, "failed": 0, "errored": 0}}`
+	baseExample, _ := json.Marshal(map[string]any{"type": "test_plan", "test_plan": makeDomainMappingPlan("../inputs/example.inputs.json", "")})
+	baseBudget, _ := json.Marshal(map[string]any{"type": "test_plan", "test_plan": makeDomainMappingPlan("../inputs/budget.inputs.json", "")})
+
+	t.Run("accepts_optional_domain_mapping_with_automatic_cert", func(t *testing.T) {
+		mapped, _ := json.Marshal(map[string]any{"type": "test_plan", "test_plan": makeDomainMappingPlan("../inputs/same-origin.inputs.json", "bff.example.invalid")})
+		p := writeTestStream(dir, "dm_valid.jsonl", []string{validSummary, string(baseExample), string(baseBudget), string(mapped)})
+		if err := CheckTestStream(p); err != nil {
+			t.Fatalf("expected valid domain mapping stream to pass, got: %v", err)
+		}
+	})
+
+	badCases := []struct {
+		name   string
+		mutate func(map[string]any)
+	}{
+		{
+			name: "rejects_paid_load_balancer_declared",
+			mutate: func(plan map[string]any) {
+				root := plan["configuration"].(map[string]any)["root_module"].(map[string]any)
+				root["resources"] = append(root["resources"].([]any), map[string]any{"mode": "managed", "address": "google_compute_global_forwarding_rule.lb"})
+			},
+		},
+		{
+			name: "rejects_static_ip_planned",
+			mutate: func(plan map[string]any) {
+				pvRoot := plan["planned_values"].(map[string]any)["root_module"].(map[string]any)
+				pvRoot["resources"] = append(pvRoot["resources"].([]any), map[string]any{"address": "google_compute_global_address.ip", "values": map[string]any{}})
+			},
+		},
+		{
+			name: "rejects_wrong_domain_name",
+			mutate: func(plan map[string]any) {
+				pvRes := plan["planned_values"].(map[string]any)["root_module"].(map[string]any)["resources"].([]any)
+				pvRes[1].(map[string]any)["values"].(map[string]any)["name"] = "wrong.example.invalid"
+			},
+		},
+		{
+			name: "rejects_wrong_route_name",
+			mutate: func(plan map[string]any) {
+				pvRes := plan["planned_values"].(map[string]any)["root_module"].(map[string]any)["resources"].([]any)
+				pvRes[1].(map[string]any)["values"].(map[string]any)["spec"].([]any)[0].(map[string]any)["route_name"] = "other"
+			},
+		},
+		{
+			name: "rejects_non_automatic_cert_mode",
+			mutate: func(plan map[string]any) {
+				pvRes := plan["planned_values"].(map[string]any)["root_module"].(map[string]any)["resources"].([]any)
+				pvRes[1].(map[string]any)["values"].(map[string]any)["spec"].([]any)[0].(map[string]any)["certificate_mode"] = "NONE"
+			},
+		},
+		{
+			name: "rejects_missing_spec",
+			mutate: func(plan map[string]any) {
+				pvRes := plan["planned_values"].(map[string]any)["root_module"].(map[string]any)["resources"].([]any)
+				pvRes[1].(map[string]any)["values"].(map[string]any)["spec"] = []any{}
+			},
+		},
+		{
+			name: "rejects_budget_leak_in_dns_records_output",
+			mutate: func(plan map[string]any) {
+				plan["planned_values"].(map[string]any)["outputs"].(map[string]any)["domain_mapping_dns_records"] = map[string]any{"value": "budget_alert_amount"}
+			},
+		},
+	}
+	for _, tc := range badCases {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := makeDomainMappingPlan("../inputs/same-origin.inputs.json", "bff.example.invalid")
+			tc.mutate(plan)
+			encoded, _ := json.Marshal(map[string]any{"type": "test_plan", "test_plan": plan})
+			p := writeTestStream(dir, tc.name+".jsonl", []string{validSummary, string(baseExample), string(baseBudget), string(encoded)})
+			if err := CheckTestStream(p); err == nil {
+				t.Errorf("expected CheckTestStream refusal for %s", tc.name)
+			}
+		})
+	}
+}

@@ -12,3 +12,13 @@ variable "inputs_file" {
     error_message = "The inputs file must be schema version 1."
   }
 }
+
+variable "custom_hostname" {
+  description = "Optional custom hostname mapped directly to the Cloud Run service with a Google-managed certificate; empty disables domain mapping."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.custom_hostname == "" || can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$", var.custom_hostname))
+    error_message = "custom_hostname must be empty or a lowercase DNS hostname without scheme or path."
+  }
+}
