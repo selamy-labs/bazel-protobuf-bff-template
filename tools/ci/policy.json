@@ -27,8 +27,8 @@
     }
   },
   "concurrency": {
-    "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
-    "group": "${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}"
+    "cancel-in-progress": "${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}",
+    "group": "${{ github.workflow }}-${{ github.event_name }}-${{ (github.event_name == 'pull_request' && github.run_attempt == '1') && format('pr-first-{0}', github.event.pull_request.number) || format('{0}-{1}-{2}', github.sha, github.run_id, github.run_attempt) }}"
   },
   "runs_on": ["sengi-basic-2-ubuntu-2404", "sengi-basic-4-ubuntu-2404"],
   "max_timeout_minutes": 45,

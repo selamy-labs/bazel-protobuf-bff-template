@@ -14,10 +14,10 @@ permissions:
   contents: read
 
 concurrency:
-  # Supersede older runs for the same pull request while preserving distinct non-cancelling keys
-  # for protected main pushes, merge_group, and any other event (#35).
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Supersede older first-attempt runs for the same pull request while isolating reruns,
+  # protected main pushes, merge_group, and any other event in non-cancelling per-attempt keys (#118).
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ (github.event_name == 'pull_request' && github.run_attempt == '1') && format('pr-first-{0}', github.event.pull_request.number) || format('{0}-{1}-{2}', github.sha, github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}
 
 jobs:
   build-test:
