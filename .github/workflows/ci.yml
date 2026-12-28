@@ -25,6 +25,8 @@ jobs:
     runs-on: sengi-basic-4-ubuntu-2404
     timeout-minutes: 45
     steps:
+      - name: Monitor job resources
+        uses: selamy-labs/.github/.github/actions/ci-resource-monitor@0087cf814984b57dedecf32db8be13383038ea4b
       - name: Check out the exact revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -72,6 +74,8 @@ jobs:
     runs-on: sengi-basic-4-ubuntu-2404
     timeout-minutes: 45
     steps:
+      - name: Monitor job resources
+        uses: selamy-labs/.github/.github/actions/ci-resource-monitor@0087cf814984b57dedecf32db8be13383038ea4b
       - name: Check out the exact revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -125,6 +129,8 @@ jobs:
     runs-on: sengi-basic-4-ubuntu-2404
     timeout-minutes: 45
     steps:
+      - name: Monitor job resources
+        uses: selamy-labs/.github/.github/actions/ci-resource-monitor@0087cf814984b57dedecf32db8be13383038ea4b
       - name: Check out the exact revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -172,6 +178,8 @@ jobs:
     runs-on: sengi-basic-2-ubuntu-2404
     timeout-minutes: 10
     steps:
+      - name: Monitor job resources
+        uses: selamy-labs/.github/.github/actions/ci-resource-monitor@0087cf814984b57dedecf32db8be13383038ea4b
       - name: Check out the exact revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -196,6 +204,8 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
+      - name: Monitor job resources
+        uses: selamy-labs/.github/.github/actions/ci-resource-monitor@0087cf814984b57dedecf32db8be13383038ea4b
       - name: Require every job to succeed
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}

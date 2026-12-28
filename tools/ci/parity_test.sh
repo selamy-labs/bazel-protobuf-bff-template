@@ -88,7 +88,7 @@ rc=0
 "$ciparity" "$work/empty.json" "$policy" "$registry" >/dev/null 2>&1 || rc=$?
 [[ $rc -eq 2 ]] || fail "empty input must be unjudged (exit 2), got $rc"
 
-"$yq" '.jobs.gate.steps[0].run' "$wf" >"$work/gate.sh"
+"$yq" '.jobs.gate.steps[] | select(.name == "Require every job to succeed") | .run' "$wf" >"$work/gate.sh"
 [[ -s "$work/gate.sh" ]] || fail "could not extract the gate run block"
 # The run block's input is what `needs` reports: the latest result of each leg. So a leg that failed and
 # was rerun to success, beside legs from an earlier attempt, is three successes (spec 007 R4). That
