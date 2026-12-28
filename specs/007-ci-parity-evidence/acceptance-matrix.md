@@ -9,6 +9,7 @@ first.
 | FR-001 | `runner_test` | real registry | neither `shard` nor `postcondition`, both, unknown leg, postcondition without `after_bazel` → exit 2 | G | off |
 | FR-002 | `runner_test`, `verify_body_test` | obligations derived; each leg's receipt reports all of its own | required test with no leg, or two; postcondition absent from a Bazel leg's result → not PASSED | G | off |
 | FR-003 | `parity_test` | jobs and `needs` equal the derived legs | job and `needs` entry removed together, an extra leg → named rejection | G | off |
+| FR-003 | `ciparity_test` (T031) | a finite timeout within the limit | NaN or an infinity, as the timeout or as the limit → named rejection | G | off |
 | FR-004 | `parity_test` | one runner call per step | inline `go test`, step without `--shard` → named rejection | G | off |
 | FR-005 | gate run block | all `success`; leg failed then rerun `success` with others from an earlier attempt → pass | `skipped`, `cancelled`, `failure`, empty, absent; latest for a leg still `failure` → denied | G | off |
 | FR-006 | Fake Bazel | `full`: one `coverage`. `pre-push`, `e2e`: one `test` | a second `test` or `coverage` in a stage → test fails | G | off |

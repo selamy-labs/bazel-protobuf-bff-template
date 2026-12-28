@@ -7,6 +7,7 @@ package ciparity
 
 import (
 	"fmt"
+	"math"
 	"reflect"
 	"regexp"
 	"slices"
@@ -361,9 +362,21 @@ func (v *validator) runner(where string, job map[string]any) {
 	if !permitted {
 		v.fail("%s: runs-on %v is not a permitted runner", where, job["runs-on"])
 	}
-	if m, ok := job["timeout-minutes"].(float64); !ok || m <= 0 || m > v.p.MaxTimeoutMinutes {
+	if !validTimeout(job["timeout-minutes"], v.p.MaxTimeoutMinutes) {
 		v.fail("%s: timeout-minutes %v must be a number in (0, %v]", where, job["timeout-minutes"], v.p.MaxTimeoutMinutes)
 	}
+}
+
+// validTimeout refuses NaN and the infinities by name, because every comparison with NaN is false.
+func validTimeout(raw any, maxTimeout float64) bool {
+	m, ok := raw.(float64)
+	if !ok || math.IsNaN(m) || math.IsInf(m, 0) {
+		return false
+	}
+	if math.IsNaN(maxTimeout) || math.IsInf(maxTimeout, 0) {
+		return false
+	}
+	return m > 0 && m <= maxTimeout
 }
 
 // signature identifies a step for the ordered comparison.

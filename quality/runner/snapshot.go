@@ -74,7 +74,7 @@ func Snapshot(ctx context.Context, git Git, registry *registrypb.Registry, scrat
 			inputs.All = append(inputs.All, path)
 		}
 	}
-	if len(inputs.All) == 0 {
+	if len(changed) == 0 {
 		return inputs, nil
 	}
 	patterns := contextPatterns(registry)

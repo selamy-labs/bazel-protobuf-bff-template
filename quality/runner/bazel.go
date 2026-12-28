@@ -2,6 +2,7 @@ package runner
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -87,7 +88,7 @@ func PlanBazel(registry *registrypb.Registry, stage registrypb.Stage, shard stri
 	if len(plan.Checks) == 0 {
 		return nil
 	}
-	plan.Args = append(append([]string{verb}, flags...), "--keep_going", "--noshow_progress", "--")
+	plan.Args = append(append([]string{verb}, flags...), "--keep_going", "--noshow_progress", "--test_output=errors", "--")
 	plan.Args = append(plan.Args, targets...)
 	for _, target := range excluded {
 		if !slices.ContainsFunc(targets, func(selected string) bool { return matchesTarget(selected, target) }) {
@@ -225,24 +226,127 @@ func StopOwnedServer(outputBase string) error {
 	return process.Kill()
 }
 
-// summaryLines keeps what a reader needs from a Bazel log.
+const (
+	testOutputHeader = "==================== Test output for "
+	testOutputFooter = "================================================================================"
+	maxSummaryLine   = 64 << 10
+	maxExcerptBytes  = 16 << 10
+	maxExcerptLines  = 10
+	summaryOmitted   = "[Bazel output omitted; rerun the check for the rest]"
+)
+
+type bazelLogLine struct {
+	text   string
+	footer bool
+	cut    bool
+}
+
+func nextLogLine(reader *bufio.Reader) (bazelLogLine, error) {
+	chunk, err := reader.ReadSlice('\n')
+	if len(chunk) == 0 && err != nil {
+		return bazelLogLine{}, err
+	}
+	line := bazelLogLine{
+		text: string(bytes.TrimRight(chunk, "\r\n")),
+		cut:  errors.Is(err, bufio.ErrBufferFull),
+	}
+	var previous [len(testOutputFooter)]byte
+	for errors.Is(err, bufio.ErrBufferFull) {
+		// ReadSlice invalidates the previous chunk. Keep its tail in case the footer straddles the boundary.
+		copy(previous[:], chunk[len(chunk)-len(previous):])
+		chunk, err = reader.ReadSlice('\n')
+	}
+	last := bytes.TrimRight(chunk, "\r\n")
+	line.footer = bytes.HasSuffix(last, []byte(testOutputFooter))
+	if line.cut && len(last) < len(previous) {
+		split := len(previous) - len(last)
+		line.footer = bytes.HasSuffix(previous[:], []byte(testOutputFooter[:split])) &&
+			bytes.Equal(last, []byte(testOutputFooter[split:]))
+	}
+	if errors.Is(err, io.EOF) {
+		err = nil
+	}
+	return line, err
+}
+
+func isBazelSummaryLine(line string) bool {
+	return strings.HasPrefix(line, "ERROR") ||
+		strings.HasPrefix(line, "FAIL") ||
+		strings.HasPrefix(line, "TIMEOUT:") ||
+		(testLine.MatchString(line) && !strings.Contains(line, "PASSED"))
+}
+
+type summaryBudget struct {
+	lines   []string
+	bytes   int64
+	limit   int64
+	omitted bool
+}
+
+func (b *summaryBudget) add(line string) {
+	size := int64(len(line)) + 1
+	if b.bytes+size > b.limit {
+		b.omitted = true
+		return
+	}
+	b.lines = append(b.lines, line)
+	b.bytes += size
+}
+
+type bazelSummary struct {
+	priority       summaryBudget
+	excerpts       summaryBudget
+	inTestOutput   bool
+	blockStartByte int64
+	blockStartLine int
+}
+
+func (s *bazelSummary) collect(line bazelLogLine) {
+	if !s.inTestOutput && !strings.HasPrefix(line.text, testOutputHeader) {
+		if isBazelSummaryLine(line.text) {
+			s.priority.add(line.text)
+			s.priority.omitted = s.priority.omitted || line.cut
+		}
+		return
+	}
+	if !s.inTestOutput {
+		s.blockStartByte = s.excerpts.bytes
+		s.blockStartLine = len(s.excerpts.lines)
+	}
+	s.inTestOutput = !line.footer
+	blockBytes := s.excerpts.bytes - s.blockStartByte + int64(len(line.text)) + 1
+	if blockBytes > min(maxExcerptBytes, s.excerpts.limit/2) || len(s.excerpts.lines)-s.blockStartLine >= maxExcerptLines {
+		s.excerpts.omitted = true
+		return
+	}
+	s.excerpts.add(line.text)
+	s.excerpts.omitted = s.excerpts.omitted || line.cut
+}
+
+// summaryLines keeps priority diagnostics first, followed by bounded excerpts from failing tests.
 func summaryLines(path string) string {
 	file, err := os.Open(path)
 	if err != nil {
 		return ""
 	}
 	defer func() { _ = file.Close() }()
-	var kept []string
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 1<<20), 1<<20)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if strings.HasPrefix(line, "ERROR") || strings.HasPrefix(line, "FAIL") ||
-			testLine.MatchString(line) && !strings.Contains(line, "PASSED") {
-			kept = append(kept, line)
+	limit := max(0, maxRetainedLog-int64(len(summaryOmitted)))
+	summary := bazelSummary{priority: summaryBudget{limit: limit}, excerpts: summaryBudget{limit: limit}}
+	reader := bufio.NewReaderSize(file, maxSummaryLine)
+	for {
+		line, err := nextLogLine(reader)
+		if err != nil {
+			break
 		}
+		summary.collect(line)
 	}
-	return strings.Join(kept, "\n")
+	for _, line := range summary.excerpts.lines {
+		summary.priority.add(line)
+	}
+	if (summary.priority.omitted || summary.excerpts.omitted) && maxRetainedLog >= int64(len(summaryOmitted)) {
+		summary.priority.lines = append(summary.priority.lines, summaryOmitted)
+	}
+	return strings.Join(summary.priority.lines, "\n")
 }
 
 // runInner runs the pushed commit's runner, passing its output on. On the deadline it is asked to

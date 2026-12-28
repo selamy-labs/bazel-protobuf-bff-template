@@ -47,6 +47,7 @@ go_test(
         "artifact_test.go",
         "native_bazel_test.go",
         "runner_test.go",
+        "summary_test.go",
     ],
     data = [
         "//:registry.textproto",

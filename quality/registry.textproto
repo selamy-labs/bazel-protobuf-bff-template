@@ -13,6 +13,7 @@ fixture_manifest: "quality/checks/suppression/testdata/fixtures.sha256"
 # to full, and the receipt's policy_digest covers exactly these paths.
 escalate: "^quality/"
 escalate: "^ruff\\.toml$"
+escalate: "^knip\\.json$"
 escalate: "^prek\\.toml$"
 escalate: "^\\.bazel"
 escalate: "^MODULE\\.bazel"

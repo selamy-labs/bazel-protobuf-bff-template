@@ -66,3 +66,5 @@ Remain open by design: parent T067 and T068, blocked on upstream releases.
 - [ ] T030 Produce the v1 story evidence envelope from the Notes recording, bind observed CI metadata,
   preserve the read-only workflow and receipt policy. Independently verify hosted runs when available; CI completion is established by the trusted publisher.
   **Witness** SE-001 in `acceptance-matrix.md`: real generated media and shell invocation controls; hosted artifact inspection pending.
+
+- [x] T031 (#122) Refuse a job timeout, or a policy limit, that is not finite. **Spec** FR-003. **Witness** `ciparity_test` non-finite controls.

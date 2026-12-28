@@ -63,6 +63,11 @@ func children() []int {
 func reapAdopted(command int) (stop func()) {
 	exited := make(chan os.Signal, 1)
 	signal.Notify(exited, syscall.SIGCHLD)
+	// Sweep once right after subscribing, so an orphan that exited before Notify is still reaped.
+	select {
+	case exited <- syscall.SIGCHLD:
+	default:
+	}
 	quit := make(chan struct{})
 	finished := make(chan struct{})
 	go func() {

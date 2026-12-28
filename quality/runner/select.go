@@ -175,8 +175,12 @@ func firstLine(path string) string {
 // Select returns the paths one check judges.
 func Select(check *registrypb.Check, inputs *Inputs) []string {
 	selector := check.GetSelector()
-	patterns := make([]*regexp.Regexp, 0, len(selector.GetInclude()))
-	for _, pattern := range selector.GetInclude() {
+	return selectPaths(selector, inputs, selector.GetInclude(), selector.GetShellScripts())
+}
+
+func selectPaths(selector *registrypb.Selector, inputs *Inputs, expressions []string, shell bool) []string {
+	patterns := make([]*regexp.Regexp, 0, len(expressions))
+	for _, pattern := range expressions {
 		patterns = append(patterns, regexp.MustCompile(pattern))
 	}
 	var selected []string
@@ -187,7 +191,7 @@ func Select(check *registrypb.Check, inputs *Inputs) []string {
 		if inputs.Fixtures[path] && !selector.GetIncludeFixtures() {
 			continue
 		}
-		if matches(path, patterns, selector.GetShellScripts(), inputs.Root) {
+		if matches(path, patterns, shell, inputs.Root) {
 			selected = append(selected, path)
 		}
 	}
