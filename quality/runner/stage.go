@@ -264,6 +264,25 @@ func (e *execution) run(ctx context.Context) []Result {
 	return e.complete()
 }
 
+const fileListToken, lineListToken = "{list}", "{list_nl}"
+
+// deletedContextInput reports whether a whole-tree check lost a source or context input.
+// File-list checks receive only paths that still exist in the index.
+func (e *execution) deletedContextInput(check *registrypb.Check) bool {
+	if e.options.Stage != registrypb.Stage_STAGE_PRE_COMMIT || len(e.inputs.Deleted) == 0 || len(check.GetSelector().GetContext()) == 0 {
+		return false
+	}
+	for _, arg := range check.GetCommand() {
+		if strings.Contains(arg, fileListToken) || strings.Contains(arg, lineListToken) {
+			return false
+		}
+	}
+	deleted := *e.inputs
+	deleted.All = e.inputs.Deleted
+	return len(Select(check, &deleted)) > 0 ||
+		len(selectPaths(check.GetSelector(), &deleted, check.GetSelector().GetContext(), false)) > 0
+}
+
 // plan decides whether a check has anything to judge. With zero inputs a check is not applicable,
 // and at full that is an error unless it declared allow_empty.
 func (e *execution) plan(check *registrypb.Check) (planned, *Result) {
@@ -278,7 +297,7 @@ func (e *execution) plan(check *registrypb.Check) (planned, *Result) {
 		return plan, nil
 	}
 	plan.inputs = Select(check, e.inputs)
-	if len(plan.inputs) > 0 {
+	if len(plan.inputs) > 0 || e.deletedContextInput(check) {
 		return plan, nil
 	}
 	if e.options.Stage == registrypb.Stage_STAGE_FULL && !check.GetAllowEmpty() &&
@@ -311,7 +330,7 @@ func (e *execution) expand(plan planned, clientPath string) ([]string, error) {
 		return nil, err
 	}
 	pairs := []string{
-		"{adapter}", e.options.Adapter, "{list}", list, "{list_nl}", listNL, "{root}", e.inputs.Root,
+		"{adapter}", e.options.Adapter, fileListToken, list, lineListToken, listNL, "{root}", e.inputs.Root,
 		"{bazel_log}", e.log, "{isolation}", e.options.Isolation, "{shard}", e.options.Shard, "{base}", e.base.Revision, "{bazel_exit}", e.bazelExit,
 		"{contract}", e.options.Contract, "{bazel}", e.options.Wrapper, "{bazel_client}", clientPath,
 	}

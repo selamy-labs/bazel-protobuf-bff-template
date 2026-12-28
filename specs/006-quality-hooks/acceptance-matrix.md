@@ -14,12 +14,16 @@ control: the same setup must pass before a rejection earns credit.
 | FR-006 | `runner_test` | exit 0 | each table row of both code tables | G | off |
 | FR-006 | `verify_body_test`, `preflight_test` | a stale receipt is removed once its owner has released, and a holder that releases within the bound is waited for | a wrapper started beside a running runner → exit 10 with the receipt intact; no `flock` → `bootstrap ERROR`, exit 2, nothing removed; lock held across a Bazel call → test fails | G | off |
 | FR-007 | `runner_test` | format parsed back | 51 lines → 50 and `… 1 more`; a failure with no rerun → test fails | G | off |
+| FR-007 | `runner_test` summary controls (T023) | failures, timeouts and the failing test's output survive, within the bound | a line over 1 MiB before the failure hides it → fails | G | off |
+| FR-007 | `runner_test` bounded summary controls (T024) | later priority diagnostics and excerpts survive; omissions point to a rerun | an attached footer past the line buffer, too many priority bytes, or a noisy earlier test hides the later diagnosis → fails | G | off |
 | FR-008 | `runner_test` | `allow_empty` → not applicable | zero inputs at `full` → 12 | G | off |
 | FR-009 | `fixtures_test` | clean staged commit | bad staged blob with clean working copy → rejected; bad working copy with clean staged blob → passes; `commit -a` and `commit <path>` read their own index | G | off |
 | FR-009a | `fixtures_test` | an untracked bad file in an ordinary checked package → the commit passes, bytes unchanged | a broken file in the runner's dependency graph → `bootstrap ERROR`, exit 2, no check named, and a staged-defect rejection is never claimed | G | off |
 | FR-010 | `fixtures_test`, `hook-e2e` | corrected push | pushed commit fails while the working tree holds the fix → rejected | G | off, loc |
 | FR-011 | `runner_test` | an ordinary edit stays `pre-push` | a policy path or unknown base → `full`; pre-commit never | G | off |
 | FR-012 | `runner_test`, `fixtures_test` | spaces, newline, rename, deletion | a NUL-unsafe split loses the file → fails | G | off |
+| FR-012 | `runner_test` deletion-only controls (T023) | a check that takes a file list is not applicable, and context is read from the index | a deleted input of a whole-tree check is ignored → the check is skipped → fails | G | off |
+| FR-012 | `runner_test` deletion-only controls (T024) | a separately declared context deletion runs a whole-tree check | an unrelated deletion or a command with a file-list argument stays inapplicable | G | off |
 | FR-013 | `runner_test` | second run proceeds after the first ends | holder active → waits, bound → 10; close-on-exec cleared → the daemon control shows the slot stuck | G | off |
 | FR-014 | `runner_test`, `hook-e2e` | owned output base, proved process → server stops | an independent producer on the checkout's server keeps running and finishes when this runner times out, same server PID; without custody no server is signaled; a PID file naming an unrelated process → that process lives, and the run reports it | G | off, loc |
 | FR-015 | `fixtures_test` | one hook per stage | double install identical; foreign hook runs; worktree; `core.hooksPath`; malformed config refuses; prek moved off `PATH` route still pinned | G | off |

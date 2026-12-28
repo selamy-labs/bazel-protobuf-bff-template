@@ -99,7 +99,8 @@ is reported `TIMED_OUT`, the child is gone and the run exits 10.
 ### Edge Cases
 
 - Staged symlinks, gitlinks and conflicted entries.
-- A deletion-only commit has no content to check and passes.
+- A deletion-only commit has no file to list, so a check that takes a file list is not applicable. A check that
+  judges the whole tree still runs when a deleted path is one of its inputs.
 - Supported push input is zero source updates (deletions only), or one checked-out branch/HEAD source update plus optional deletions. Multiple non-deletion source updates, tag creation/update, an unknown source ref, or a source commit different from checked-out HEAD is rejected before any source verdict. No unqualified ref is silently forwarded.
 - A pushed commit without `//:quality` fails with a configuration error, never a pass.
 - Concurrent pushes in one repository share one worktree and must not interleave.

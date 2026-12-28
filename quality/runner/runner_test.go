@@ -407,7 +407,7 @@ func TestHungTreeIsRemovedAtItsDeadline(t *testing.T) {
 	h := newHarness(t)
 	pidfile := filepath.Join(t.TempDir(), "pid")
 	script := `trap "" TERM INT
-setsid sh -c 'trap "" TERM INT; echo $$ >` + pidfile + `; sleep 300; sleep 300' &
+setsid sh -c 'trap "" TERM INT; echo $$ >` + pidfile + `.tmp && mv ` + pidfile + `.tmp ` + pidfile + `; sleep 300; sleep 300' &
 while :; do sleep 1; done`
 	body := strings.Replace(native("hung", script), "timeout_seconds: 30", "timeout_seconds: 1", 1)
 	started := time.Now()
@@ -427,8 +427,8 @@ while :; do sleep 1; done`
 func TestDaemonLeftByAPassingCheckIsRemoved(t *testing.T) {
 	h := newHarness(t)
 	pidfile := filepath.Join(t.TempDir(), "pid")
-	script := `setsid sh -c 'echo $$ >` + pidfile + `; exec sleep 300' &
-sleep 0.3`
+	script := `setsid sh -c 'echo $$ >` + pidfile + `.tmp && mv ` + pidfile + `.tmp ` + pidfile + ` && exec sleep 300' &
+while [ ! -s ` + pidfile + ` ]; do sleep 0.01; done`
 	if code := h.run(h.options(native("leaky", script), registrypb.Stage_STAGE_FULL)); code != ExitOK {
 		t.Fatalf("exit %d\n%s", code, h.out.String())
 	}
@@ -820,6 +820,68 @@ func TestDeletionOnlyCommitHasNoInputs(t *testing.T) {
 	}
 }
 
+// Deleting the last importer, or a pinned file, can break a whole-tree check that no surviving path selects.
+// A check that takes a file list has nothing to read, and must never be handed a path that is gone.
+func TestDeletionOnlyCommitRunsWholeTreeChecks(t *testing.T) {
+	cases := map[string]struct {
+		deleted  string
+		argument string
+		context  []string
+		runs     bool
+	}{
+		"deleted source triggers a whole-tree check":  {"last.ts", "{root}", []string{"^config[.]json$"}, true},
+		"deleted context triggers a whole-tree check": {"config.json", "{root}", []string{"^config[.]json$"}, true},
+		"unrelated deletion skips the check":          {"other.json", "{root}", []string{"^config[.]json$"}, false},
+		"deleted source skips a file list":            {"last.ts", "{list}", []string{"^config[.]json$"}, false},
+		"deleted context skips a file list":           {"config.json", "{list}", []string{"^config[.]json$"}, false},
+		"deleted context skips a line list":           {"config.json", "{list_nl}", []string{"^config[.]json$"}, false},
+		"reads no context":                            {"last.ts", "{root}", nil, false},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			// Arrange
+			h := newHarness(t)
+			h.write(c.deleted, "")
+			h.git("add", "-A")
+			h.git("commit", "-q", "-m", "first")
+			h.git("rm", "-q", c.deleted)
+			inputs, _ := snapshot(t, h, gitEnv())
+			check := h.registry(baseCheck).GetChecks()[0]
+			check.Selector = &registrypb.Selector{Include: []string{"[.]ts$"}, Context: c.context}
+			check.Command = []string{"tool", c.argument}
+			e := execution{inputs: inputs, options: Options{Stage: registrypb.Stage_STAGE_PRE_COMMIT}}
+			// Act
+			_, skip := e.plan(check)
+			// Assert
+			if (skip == nil) != c.runs {
+				t.Fatalf("runs: %v, want %v (%+v)", skip == nil, c.runs, skip)
+			}
+		})
+	}
+}
+
+// The checks a deletion still starts read their context from the index, never from the working tree.
+func TestDeletionOnlySnapshotHoldsStagedContext(t *testing.T) {
+	// Arrange
+	h := newHarness(t)
+	h.write("lib.ts", "staged\n")
+	h.write("last.ts", "import './lib';\n")
+	h.git("add", "-A")
+	h.git("commit", "-q", "-m", "first")
+	h.git("rm", "-q", "last.ts")
+	h.write("lib.ts", "unstaged\n")
+	registry := h.registry(baseCheck)
+	registry.GetChecks()[0].Selector = &registrypb.Selector{Context: []string{"[.]ts$"}}
+	scratch := t.TempDir()
+	// Act
+	_, err := Snapshot(t.Context(), Git{Dir: h.dir, Env: gitEnv()}, registry, scratch)
+	got, readErr := os.ReadFile(filepath.Join(scratch, "lib.ts"))
+	// Assert
+	if err != nil || readErr != nil || string(got) != "staged\n" {
+		t.Fatalf("got %q (%v, %v)", got, err, readErr)
+	}
+}
+
 func TestEscalation(t *testing.T) {
 	h := newHarness(t)
 	h.git("add", "-A")
@@ -978,7 +1040,7 @@ func TestRealRegistryEscalatesPolicyInputs(t *testing.T) {
 	policy := []string{
 		".bazelrc", ".bazelversion", ".github/workflows/ci.yml", ".gitignore", ".gitleaks.toml",
 		"BUILD.bazel", "MODULE.bazel", "MODULE.bazel.lock", "REPO.bazel", "_typos.toml", "api/BASELINE",
-		"go.mod", "go.sum", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "prek.toml",
+		"go.mod", "go.sum", "knip.json", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "prek.toml",
 		"quality/registry.textproto", "tools/bootstrap/bazel.sh", "tools/browser/debs.bzl",
 		"tools/checks/verify_body.sh", "tools/ci/policy.json", "tools/hooks/stage.sh",
 		"tools/pins/generate.sh", "tools/policy/bazelrc.allow", "tools/proto/defs.bzl",
@@ -1200,7 +1262,7 @@ func TestHungBazelPathCannotHoldTheRun(t *testing.T) {
 	pidfile := filepath.Join(t.TempDir(), "pid")
 	h.writeAbs(h.bazel, `#!/bin/bash
 if [ "$1" = --path ]; then
-  setsid sh -c 'trap "" TERM; echo $$ >`+pidfile+`; sleep 300; sleep 300' &
+  setsid sh -c 'trap "" TERM; echo $$ >`+pidfile+`.tmp && mv `+pidfile+`.tmp `+pidfile+`; sleep 300; sleep 300' &
   trap "" TERM
   while :; do sleep 1; done
 fi
@@ -2118,7 +2180,7 @@ func TestAdoptedOrphanIsReapedWhileTheCheckRuns(t *testing.T) {
 	// the server still answers `kill -0`, and the client fails.
 	h := newHarness(t)
 	pidfile := filepath.Join(t.TempDir(), "pid")
-	script := `(setsid sh -c 'echo $$ >` + pidfile + `; sleep 0.1' &)
+	script := `(setsid sh -c 'echo $$ >` + pidfile + `.tmp && mv ` + pidfile + `.tmp ` + pidfile + `; sleep 0.1' &)
 while [ ! -s ` + pidfile + ` ]; do sleep 0.01; done
 pid=$(cat ` + pidfile + `)
 i=0

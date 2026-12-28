@@ -1,6 +1,7 @@
 package ciparity
 
 import (
+	"math"
 	"strings"
 	"testing"
 )
@@ -217,6 +218,33 @@ func TestAuxJobPassesAndMissingAuxFails(t *testing.T) {
 	jobs["gate"].(map[string]any)["needs"] = []any{"verify", "prek"}
 	if errs := Validate(wf, p, legs); len(errs) != 0 {
 		t.Fatalf("got %v, want no violations", errs)
+	}
+}
+
+func TestNonFiniteTimeoutMinutesAreRejected(t *testing.T) {
+	cases := []struct {
+		name       string
+		timeout    float64
+		maxTimeout float64
+	}{
+		{name: "NaN timeout", timeout: math.NaN(), maxTimeout: 45},
+		{name: "+Inf timeout", timeout: math.Inf(1), maxTimeout: 45},
+		{name: "-Inf timeout", timeout: math.Inf(-1), maxTimeout: 45},
+		{name: "NaN policy max timeout", timeout: 45, maxTimeout: math.NaN()},
+		{name: "+Inf policy max timeout", timeout: 45, maxTimeout: math.Inf(1)},
+		{name: "-Inf policy max timeout", timeout: 45, maxTimeout: math.Inf(-1)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			wf := workflow()
+			job(wf, "verify")["timeout-minutes"] = tc.timeout
+			p := policy()
+			p.MaxTimeoutMinutes = tc.maxTimeout
+			errs := Validate(wf, p, legs)
+			if len(errs) == 0 || !strings.Contains(strings.Join(errs, "\n"), "job verify: timeout-minutes") {
+				t.Fatalf("got %v, want timeout-minutes violation for verify job", errs)
+			}
+		})
 	}
 }
 
