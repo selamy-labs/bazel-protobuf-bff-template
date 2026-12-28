@@ -17,6 +17,9 @@
         "include-hidden-files": true,
         "retention-days": 3
       }
+    },
+    "selamy-labs/.github/.github/actions/ci-resource-monitor": {
+      "sha": "0087cf814984b57dedecf32db8be13383038ea4b"
     }
   },
   "on": {
@@ -89,6 +92,7 @@
   ],
   "job_steps": {
     "build-test": [
+      "uses:selamy-labs/.github/.github/actions/ci-resource-monitor",
       "uses:actions/checkout",
       "run:sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0",
       "run:tools/ci/policy_base.sh >>\"$GITHUB_OUTPUT\"",
@@ -96,6 +100,7 @@
       "uses:actions/upload-artifact"
     ],
     "e2e": [
+      "uses:selamy-labs/.github/.github/actions/ci-resource-monitor",
       "uses:actions/checkout",
       "run:sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0",
       "run:tools/ci/policy_base.sh >>\"$GITHUB_OUTPUT\"",
@@ -103,6 +108,7 @@
       "uses:actions/upload-artifact"
     ],
     "policy": [
+      "uses:selamy-labs/.github/.github/actions/ci-resource-monitor",
       "uses:actions/checkout",
       "run:sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0",
       "run:tools/ci/policy_base.sh >>\"$GITHUB_OUTPUT\"",
@@ -110,12 +116,14 @@
       "uses:actions/upload-artifact"
     ],
     "prek": [
+      "uses:selamy-labs/.github/.github/actions/ci-resource-monitor",
       "uses:actions/checkout",
       "run:sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0",
       "run:tools/bootstrap/bazel.sh build //:prettier @bff_template_quality//checks/complexity:complexity_bin @bff_template_quality//checks/suppression:suppression-ban @bff_template_quality//proto:buf.yaml @bff_template_quality//tools:actionlint @bff_template_quality//tools:buf @bff_template_quality//tools:buildifier @bff_template_quality//tools:gitleaks @bff_template_quality//tools:prek @bff_template_quality//tools:ruff @bff_template_quality//tools:shellcheck @bff_template_quality//tools:typos @bff_template_quality//tools:zizmor @go_sdk//:bin/gofmt @protovalidate_proto//file",
       "run:bazel-bin/external/rules_multitool++multitool+multitool/tools/prek/prek run --all-files"
     ],
     "gate": [
+      "uses:selamy-labs/.github/.github/actions/ci-resource-monitor",
       "run:count=0\nfor result in $RESULTS; do\n  if [ \"$result\" != \"success\" ]; then\n    echo \"gate: a required job finished as '$result'\" >&2\n    exit 1\n  fi\n  count=$((count + 1))\ndone\nif [ \"$count\" != \"$EXPECTED_LEGS\" ]; then\n  echo \"gate: $count results, expected $EXPECTED_LEGS\" >&2\n  exit 1\nfi"
     ]
   }

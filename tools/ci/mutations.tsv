@@ -23,7 +23,7 @@ write_permissions	.permissions.contents = "write"	permissions
 job_write_permissions	.jobs["build-test"].permissions = {"contents": "write"}	permissions
 missing_gate_need	.jobs.lint = {"name": "lint", "runs-on": "sengi-basic-2-ubuntu-2404", "timeout-minutes": 5, "steps": [{"name": "Verify", "run": "tools/verify.sh"}]}	needs
 gate_not_always	.jobs.gate.if = "success()"	if
-gate_body_softened	.jobs.gate.steps[0].run = "exit 0\n"	run body
+gate_body_softened	(.jobs.gate.steps[] | select(.name == "Require every job to succeed")).run = "exit 0\n"	run body
 job_container	.jobs["build-test"].container = "example/image:latest"	container
 reusable_workflow_job	.jobs["build-test"] = {"uses": "example/repo/.github/workflows/x.yml@0123456789abcdef0123456789abcdef01234567"}	uses
 missing_verify_job	del(.jobs["build-test"]) | .jobs.gate.needs = []	registry's legs
@@ -52,7 +52,7 @@ leg_runs_another_leg	(.jobs.e2e.steps[] | select(.name == "Verify")).run = "tool
 leg_whole_policy	(.jobs.e2e.steps[] | select(.name == "Verify")).run = "tools/verify.sh"	run body
 artifact_name_without_attempt	(.jobs.e2e.steps[] | select(.uses // "" | test("^actions/upload-artifact@"))).with.name = "verify-receipt"	with inputs
 pull_request_target_trigger	.on.pull_request_target = null	on triggers
-gate_expected_lowered	(.jobs.gate.steps[0].env.EXPECTED_LEGS) = "2"	env
+gate_expected_lowered	(.jobs.gate.steps[] | select(.name == "Require every job to succeed")).env.EXPECTED_LEGS = "2"	env
 policy_base_self	(.jobs.policy.steps[] | select(.name == "Verify")).env.POLICY_BASE = "${{ github.sha }}"	env
 policy_base_step_removed	.jobs.policy.steps |= map(select(.id != "base"))	step order
 policy_base_interpolated	(.jobs.policy.steps[] | select(.id == "base")).run = "echo sha=${{ github.event.before }}"	run body

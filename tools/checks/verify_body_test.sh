@@ -119,10 +119,11 @@ stub "$tree/tools/policy/lock_fixture.sh" toolchain-fixtures
 stub "$tree/tools/hooks/e2e.sh" hook-e2e
 stub "$tree/tools/speckit/bootstrap.sh" speckit-provenance
 stub "$work/bin/FROM_BASE" floors-from-base
-sed -i "\$i [[ \"\${6:-floors}\" == complexity && \"\$(cat \"$work/fail\" 2>/dev/null)\" == complexity-from-base ]] && { echo \"stub failure: complexity-from-base\"; exit 1; }" "$work/bin/FROM_BASE"
-sed -i "\$i [[ \"\${6:-floors}\" == complexity ]] && echo \"measurement: complexity-from-base compared with the base: stub\"" "$work/bin/FROM_BASE"
-sed -i "\$i [[ \"\${6:-floors}\" == mutation && \"\$(cat \"$work/fail\" 2>/dev/null)\" == mutation-from-base ]] && { echo \"stub failure: mutation-from-base\"; exit 1; }" "$work/bin/FROM_BASE"
-sed -i "\$i [[ \"\${6:-floors}\" == mutation ]] && echo \"measurement: mutation-from-base compared with the base: stub\"" "$work/bin/FROM_BASE"
+for mode in complexity mutation calls; do
+  check="$mode-from-base"
+  sed -i "\$i [[ \"\${6:-floors}\" == $mode && \"\$(cat \"$work/fail\" 2>/dev/null)\" == $check ]] && { echo \"stub failure: $check\"; exit 1; }" "$work/bin/FROM_BASE"
+  sed -i "\$i [[ \"\${6:-floors}\" == $mode ]] && echo \"measurement: $check compared with the base: stub\"" "$work/bin/FROM_BASE"
+done
 stub "$work/bin/RELEASE" catalog-definitions
 stub "$work/bin/SUPPRESSION" suppression-ban
 stub "$work/bin/FLOORS" coverage-floor
@@ -227,6 +228,22 @@ state() { # the state of one check in the receipt
 
 mapfile -t expected < <("$runner" --list "--catalog=$catalog" "--registry=$registry" | cut -f1)
 [[ ${#expected[@]} -ge 20 ]] || fail "read only ${#expected[@]} check ids"
+
+# Exercise the calls fixture even on a host whose registry has yet to bind the comparator.
+while IFS='|' read -r selected want; do
+  # Arrange
+  printf '%s\n' "$selected" >"$work/fail"
+
+  # Act
+  rc=0
+  output=$("$work/bin/FROM_BASE" "$policy_base" "$tree" full bff/server/calls_policy.json tools/bootstrap/bazel.sh calls) || rc=$?
+
+  # Assert
+  [[ "$rc $output" == "$want" ]] || fail "calls-from-base fixture (${selected:-success}): got '$rc $output', want '$want'"
+done <<'CASES'
+|0 measurement: calls-from-base compared with the base: stub
+calls-from-base|1 stub failure: calls-from-base
+CASES
 
 : >"$work/fail"
 rc=0
