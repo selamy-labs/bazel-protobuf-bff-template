@@ -19,11 +19,14 @@ import (
 	"example.com/bfftemplate/bff/ports"
 )
 
+const defaultCallTimeout = 5 * time.Second
+
 // Store adapts a remote loopback NoteService gRPC endpoint to ports.Store over HTTP/2 h2c.
 type Store struct {
-	client    notesv1connect.NoteServiceClient
-	transport *http.Transport
-	token     string
+	client      notesv1connect.NoteServiceClient
+	transport   *http.Transport
+	token       string
+	callTimeout time.Duration
 }
 
 // Open validates that endpoint is a loopback http://host:port URL and constructs a BFF-authenticated gRPC Store client.
@@ -39,7 +42,7 @@ func Open(endpoint, callerToken string) (*Store, error) {
 	protocols.SetUnencryptedHTTP2(true)
 	transport := &http.Transport{
 		Protocols:           protocols,
-		DialContext:         (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
+		DialContext:         (&net.Dialer{Timeout: defaultCallTimeout}).DialContext,
 		IdleConnTimeout:     30 * time.Second,
 		MaxIdleConnsPerHost: 16,
 	}
@@ -49,7 +52,16 @@ func Open(endpoint, callerToken string) (*Store, error) {
 			connecthttp.NewTransport(httpClient, normalized, connecthttp.WithGRPC()),
 		),
 	)
-	return &Store{client: client, transport: transport, token: strings.TrimSpace(callerToken)}, nil
+	return &Store{
+		client:      client,
+		transport:   transport,
+		token:       strings.TrimSpace(callerToken),
+		callTimeout: defaultCallTimeout,
+	}, nil
+}
+
+func (s *Store) withCallDeadline(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, s.callTimeout)
 }
 
 // Put writes note to the downstream Notes gRPC owner.
@@ -57,7 +69,9 @@ func (s *Store) Put(ctx context.Context, note ports.Note) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	reqCtx := withBFFCaller(ctx, note.Owner, s.token)
+	callCtx, cancel := s.withCallDeadline(ctx)
+	defer cancel()
+	reqCtx := withBFFCaller(callCtx, note.Owner, s.token)
 	_, err := s.client.CreateNote(reqCtx, &notesv1.CreateNoteRequest{
 		Note: &notesv1.Note{
 			Name:       namePrefix + note.ID,
@@ -66,7 +80,7 @@ func (s *Store) Put(ctx context.Context, note ports.Note) error {
 			CreateTime: timestamppb.New(note.CreateTime),
 		},
 	})
-	return mapRPCError(ctx, err)
+	return mapRPCError(callCtx, err)
 }
 
 // Get reads owner's note from the downstream Notes gRPC owner.
@@ -74,10 +88,12 @@ func (s *Store) Get(ctx context.Context, owner, id string) (ports.Note, error) {
 	if err := ctx.Err(); err != nil {
 		return ports.Note{}, err
 	}
-	reqCtx := withBFFCaller(ctx, owner, s.token)
+	callCtx, cancel := s.withCallDeadline(ctx)
+	defer cancel()
+	reqCtx := withBFFCaller(callCtx, owner, s.token)
 	resp, err := s.client.GetNote(reqCtx, &notesv1.GetNoteRequest{Name: namePrefix + id})
 	if err != nil {
-		return ports.Note{}, mapRPCError(ctx, err)
+		return ports.Note{}, mapRPCError(callCtx, err)
 	}
 	got := resp.GetNote()
 	createTime := time.Time{}

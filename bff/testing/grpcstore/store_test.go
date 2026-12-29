@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"testing/quick"
 	"time"
@@ -585,5 +587,167 @@ func TestDirectClientCallsToOwnerAreRefused(t *testing.T) {
 	}
 	if _, err := bffStore.Get(context.Background(), "ana", "direct-forbidden"); !errors.Is(err, ports.ErrNotFound) {
 		t.Fatalf("direct CreateNote leaked: %v", err)
+	}
+}
+
+func startHungPeer(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen hung peer: %v", err)
+	}
+	var mu sync.Mutex
+	var conns []net.Conn
+	t.Cleanup(func() {
+		_ = ln.Close()
+		mu.Lock()
+		defer mu.Unlock()
+		for _, conn := range conns {
+			_ = conn.Close()
+		}
+	})
+	go func() {
+		for {
+			conn, acceptErr := ln.Accept()
+			if acceptErr != nil {
+				return
+			}
+			mu.Lock()
+			conns = append(conns, conn)
+			mu.Unlock()
+		}
+	}()
+	return "http://" + ln.Addr().String()
+}
+
+func TestOpenSetsDefaultCallTimeout(t *testing.T) {
+	// Arrange / Act
+	store := mustOpenStore(t, "http://127.0.0.1:8080", "tok")
+
+	// Assert
+	if store.callTimeout != 5*time.Second {
+		t.Fatalf("store.callTimeout = %v, want %v", store.callTimeout, 5*time.Second)
+	}
+}
+
+func TestCallDeadlineCapsAtStoreTimeoutOrEarlierParent(t *testing.T) {
+	// Arrange
+	store := mustOpenStore(t, "http://127.0.0.1:8080", "tok")
+	cases := []struct {
+		name      string
+		parentTTL time.Duration
+		expectCap bool
+	}{
+		{name: "no parent deadline uses store cap"},
+		{name: "later parent deadline is capped at store timeout", parentTTL: time.Hour, expectCap: true},
+		{name: "earlier parent deadline is preserved", parentTTL: 200 * time.Millisecond},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			parent := context.Background()
+			var parentDeadline time.Time
+			if tc.parentTTL > 0 {
+				var cancelParent context.CancelFunc
+				parent, cancelParent = context.WithTimeout(parent, tc.parentTTL)
+				defer cancelParent()
+				parentDeadline, _ = parent.Deadline()
+			}
+
+			// Act
+			before := time.Now()
+			callCtx, cancel := store.withCallDeadline(parent)
+			defer cancel()
+			after := time.Now()
+			gotDeadline, ok := callCtx.Deadline()
+
+			// Assert
+			if !ok {
+				t.Fatal("expected deadline on call context")
+			}
+			if tc.parentTTL > 0 && !tc.expectCap {
+				if !gotDeadline.Equal(parentDeadline) {
+					t.Fatalf("got deadline %v, want parent deadline %v", gotDeadline, parentDeadline)
+				}
+				return
+			}
+			if tc.expectCap && !gotDeadline.Before(parentDeadline) {
+				t.Fatalf("got deadline %v, want strictly before later parent deadline %v", gotDeadline, parentDeadline)
+			}
+			minWant := before.Add(4500 * time.Millisecond)
+			maxWant := after.Add(5 * time.Second)
+			if gotDeadline.Before(minWant) || gotDeadline.After(maxWant) {
+				t.Fatalf("got deadline %v outside [%v, %v]", gotDeadline, minWant, maxWant)
+			}
+		})
+	}
+}
+
+func TestHungPeerReleasesCallerOnDeadline(t *testing.T) {
+	// Arrange
+	endpoint := startHungPeer(t)
+	cases := []struct {
+		name        string
+		callTimeout time.Duration
+		parentTTL   time.Duration
+		op          func(context.Context, *Store) error
+	}{
+		{
+			name:        "Put capped by store call timeout",
+			callTimeout: 80 * time.Millisecond,
+			op: func(ctx context.Context, s *Store) error {
+				return s.Put(ctx, ports.Note{Owner: "ana", ID: "hung-put", Title: "t", Body: "b"})
+			},
+		},
+		{
+			name:        "Get capped by store call timeout",
+			callTimeout: 80 * time.Millisecond,
+			op: func(ctx context.Context, s *Store) error {
+				_, err := s.Get(ctx, "ana", "hung-get")
+				return err
+			},
+		},
+		{
+			name:      "Put honors earlier parent deadline",
+			parentTTL: 80 * time.Millisecond,
+			op: func(ctx context.Context, s *Store) error {
+				return s.Put(ctx, ports.Note{Owner: "ana", ID: "hung-parent-put", Title: "t", Body: "b"})
+			},
+		},
+		{
+			name:      "Get honors earlier parent deadline",
+			parentTTL: 80 * time.Millisecond,
+			op: func(ctx context.Context, s *Store) error {
+				_, err := s.Get(ctx, "ana", "hung-parent-get")
+				return err
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := mustOpenStore(t, endpoint, "tok")
+			t.Cleanup(store.transport.CloseIdleConnections)
+			if tc.callTimeout > 0 {
+				store.callTimeout = tc.callTimeout
+			}
+			ctx := context.Background()
+			if tc.parentTTL > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, tc.parentTTL)
+				defer cancel()
+			}
+
+			// Act
+			start := time.Now()
+			err := tc.op(ctx, store)
+			elapsed := time.Since(start)
+
+			// Assert
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+			}
+			if elapsed >= 2*time.Second {
+				t.Fatalf("call blocked for %v, expected release under 2s", elapsed)
+			}
+		})
 	}
 }
