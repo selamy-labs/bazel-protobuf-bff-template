@@ -29,4 +29,5 @@ go_test(
         "BFF_DEV": "$(rootpath //bff/cmd/bff-dev)",
         "DYNAMIC_CONTROL": "$(rootpath @chrome_headless_shell//:chrome-headless-shell)",
     },
+    target_compatible_with = ["@platforms//os:linux"],
 )
