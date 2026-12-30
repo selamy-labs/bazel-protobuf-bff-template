@@ -1038,6 +1038,7 @@ func TestRealRegistryEscalatesPolicyInputs(t *testing.T) {
 	h := committed(newHarness(t))
 	git := Git{Dir: h.dir, Env: gitEnv()}
 	policy := []string{
+		"bff/server/calls_policy.json",
 		".bazelrc", ".bazelversion", ".github/workflows/ci.yml", ".gitignore", ".gitleaks.toml",
 		"BUILD.bazel", "MODULE.bazel", "MODULE.bazel.lock", "REPO.bazel", "_typos.toml", "api/BASELINE",
 		"go.mod", "go.sum", "knip.json", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "prek.toml",

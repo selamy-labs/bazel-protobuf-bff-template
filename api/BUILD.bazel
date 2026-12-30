@@ -1,5 +1,6 @@
 load("@aspect_rules_js//js:defs.bzl", "js_test")
 load("@aspect_rules_ts//ts:defs.bzl", "ts_project")
+load("@bff_template_quality//calls:defs.bzl", "public_contract")
 load("@npm//:@bufbuild/protoc-gen-es/package_json.bzl", protoc_gen_es = "bin")
 load("@rules_go//go:def.bzl", "go_library", "go_test")
 load("@rules_python//python:defs.bzl", "py_library")
@@ -14,6 +15,13 @@ exports_files([
 AUTH_SCHEMA = "template/auth/v1/auth.proto"
 
 SCHEMA = "template/notes/v1/notes.proto"
+
+# Every call the contract holds, for the check that each is served and used (//bff/server:calls_test).
+public_contract(
+    name = "contract",
+    validate = "@protovalidate_proto//file",
+    visibility = ["//bff/server:__pkg__"],
+)
 
 buf_generate(
     name = "notes_go_gen",
@@ -79,6 +87,7 @@ buf_generate(
     plugin = ":protoc_gen_es",
     schema = SCHEMA,
     schema_path = SCHEMA,
+    visibility = ["//web/calls:__pkg__"],
 )
 
 ts_project(
@@ -151,6 +160,7 @@ buf_generate(
     plugin = ":protoc_gen_es",
     schema = AUTH_SCHEMA,
     schema_path = AUTH_SCHEMA,
+    visibility = ["//web/calls:__pkg__"],
 )
 
 ts_project(

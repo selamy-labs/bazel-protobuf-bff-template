@@ -102,3 +102,6 @@
 //web/e2e:grpc_media_test e2e
 //web/e2e:grpc_save_reopen_e2e_test e2e
 //web/e2e:notes_privacy_e2e_test e2e
+//bff/server:calls_test build-test
+//web/calls:used_test build-test
+@bff_template_quality//calls:calls_test build-test

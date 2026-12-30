@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# floors-from-base and complexity-from-base (spec 007 FR-011, spec 011 R9): builds the named evaluator from a
+# Policy comparators (spec 007 FR-011, spec 011 R9): builds the named evaluator from a
 # detached worktree of the policy base, with the base's own Bazel wrapper and configuration, and runs it against
 # the tested tree. Nothing in the tested tree builds or configures it.
 #
-#   from_base.sh <resolved base SHA> <tested root> <full|weakened> <contract path> <Bazel wrapper> [floors|complexity]
+#   from_base.sh <resolved base SHA> <tested root> <full|weakened> <contract path> <Bazel wrapper> [floors|complexity|mutation|calls]
 #
 # The contract and wrapper paths are the host's. The evaluator comes from the module the base pins: the coverage
-# floors evaluator, or the complexity budget comparator. A base that predates the comparator holds nothing to
+# floors evaluator or another policy comparator. A base that predates the comparator holds nothing to
 # compare with; that is said, and nothing is judged, until the base named is at or after the comparator's anchor.
 #
 # Exit 0 passes, 1 is a finding, and 11 means nothing could be judged. The build is one fixed target
@@ -46,8 +46,14 @@ case "$evaluator" in
     default_contract=quality/mutation_floors.json
     option=--floors
     ;;
+  calls)
+    id=calls-from-base
+    target=@bff_template_quality//calls:calls_bin
+    binary=bazel-bin/external/bff_template_quality+/calls/calls_bin_/calls_bin
+    package=quality/calls
+    ;;
   *)
-    echo "from_base: unknown evaluator '$evaluator'; floors, complexity, or mutation" >&2
+    echo "from_base: unknown evaluator '$evaluator'; floors, complexity, mutation, or calls" >&2
     exit 11
     ;;
 esac
@@ -79,7 +85,10 @@ else
   git -C "$root" worktree add --quiet --detach "$worktree" "$base"
 fi
 
-if [[ ( "$evaluator" == complexity || "$evaluator" == mutation ) && ! -d "$worktree/$package" ]]; then
+if [[ "$evaluator" != floors && ! -d "$worktree/$package" ]]; then
+  if [[ "$evaluator" == calls && -e "$worktree/$contract" ]]; then
+    refuse "the base holds a calls policy but no evaluator"
+  fi
   # The base predates the comparator's anchor. Nothing can compare the budgets/floors, and the receipt says so.
   echo "$id: the base $base holds no $evaluator comparator; compared nothing. A base at or after the comparator's anchor compares them"
   echo "measurement: $id compared nothing: the base $base holds no comparator"
@@ -97,11 +106,15 @@ fi
 evaluator_bin="$worktree/$binary"
 [[ -x "$evaluator_bin" ]] || refuse "the base's evaluator did not build: $evaluator_bin is missing"
 
-# An evaluator older than the option knows this one path, so that path is left to its default.
-named=()
-if [[ "$contract" != "$default_contract" ]]; then named=("$option=$contract"); fi
+if [[ "$evaluator" == calls ]]; then
+  arguments=("$root" "$base" "$contract")
+else
+  # An evaluator older than the option knows this one path, so that path is left to its default.
+  arguments=(compare "--base-root=$worktree" "--root=$root")
+  if [[ "$contract" != "$default_contract" ]]; then arguments+=("$option=$contract"); fi
+fi
 rc=0
-"$evaluator_bin" compare "--base-root=$worktree" "--root=$root" "${named[@]}" </dev/null >"$state/$id.out" || rc=$?
+"$evaluator_bin" "${arguments[@]}" </dev/null >"$state/$id.out" || rc=$?
 cat "$state/$id.out"
 if [[ ( "$evaluator" == complexity || "$evaluator" == mutation ) && ( "$rc" -eq 0 || "$rc" -eq 1 ) ]]; then
   # The comparator's verdict, as a measurement the receipt keeps whatever the result.

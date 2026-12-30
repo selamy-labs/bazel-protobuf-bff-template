@@ -12,6 +12,7 @@ fixture_manifest: "quality/checks/suppression/testdata/fixtures.sha256"
 # The policy inputs: what shapes a verdict, as opposed to what is judged. A change to one widens a push
 # to full, and the receipt's policy_digest covers exactly these paths.
 escalate: "^quality/"
+escalate: "^bff/server/calls_policy\\.json$"
 escalate: "^ruff\\.toml$"
 escalate: "^knip\\.json$"
 escalate: "^prek\\.toml$"
@@ -104,6 +105,20 @@ checks {
   timeout_seconds: 300
   command: ["{adapter}", "lint-proto", "{list}"]
   witness: "//api:schema_probes_test"
+}
+
+checks {
+  id: "calls-from-base"
+  shard: "policy"
+  stages: [STAGE_FULL]
+  classification: CLASSIFICATION_GUARANTEE
+  kind: KIND_NATIVE
+  timeout_seconds: 900
+  exclusive: true
+  needs_base: true
+  summary: true
+  command: ["{FROM_BASE}", "{base}", "{root}", "{isolation}", "bff/server/calls_policy.json", "{bazel}", "calls"]
+  witness: "@bff_template_quality//runner:runner_test"
 }
 
 checks {

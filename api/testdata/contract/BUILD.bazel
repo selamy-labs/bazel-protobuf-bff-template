@@ -1,0 +1,7 @@
+load("@bff_template_quality//calls:defs.bzl", "public_contract")
+
+public_contract(
+    name = "contract",
+    testonly = True,
+    visibility = ["//bff/server:__pkg__"],
+)

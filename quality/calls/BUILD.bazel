@@ -1,0 +1,44 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
+
+exports_files(
+    ["used.mjs"],
+    visibility = ["//visibility:public"],
+)
+
+go_library(
+    name = "calls",
+    srcs = [
+        "compare.go",
+        "contract.go",
+        "policy.go",
+        "probe.go",
+        "report.go",
+    ],
+    importpath = "github.com/selamy-labs/bazel-protobuf-bff-template/quality/calls",
+    visibility = ["//visibility:public"],
+    deps = [
+        "@org_golang_google_protobuf//proto",
+        "@org_golang_google_protobuf//types/descriptorpb",
+    ],
+)
+
+go_binary(
+    name = "calls_bin",
+    srcs = ["cmd/main.go"],
+    visibility = ["//visibility:public"],
+    deps = [":calls"],
+)
+
+# The probe's planted cases need a real Connect server, so they run in the host: //bff/server:calls_test.
+go_test(
+    name = "calls_test",
+    size = "small",
+    srcs = ["calls_test.go"],
+    data = [":calls_bin"],
+    embed = [":calls"],
+    env = {"CALLS": "$(rlocationpath :calls_bin)"},
+    deps = [
+        "@org_golang_google_protobuf//proto",
+        "@org_golang_google_protobuf//types/descriptorpb",
+    ],
+)

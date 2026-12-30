@@ -60,5 +60,8 @@ js_test(
 js_library(
     name = "lint_srcs",
     srcs = glob(["*.ts"]),
-    visibility = ["//web/lint:__pkg__"],
+    visibility = [
+        "//web/calls:__pkg__",
+        "//web/lint:__pkg__",
+    ],
 )

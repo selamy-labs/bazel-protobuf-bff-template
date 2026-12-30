@@ -1,0 +1,15 @@
+syntax = "proto3";
+
+package testdata.contract.other.v1;
+
+// OtherService stands in for a new public service.
+service OtherService {
+  // ReadOther proves that the descriptor sees a schema beneath a new directory.
+  rpc ReadOther(ReadOtherRequest) returns (ReadOtherResponse);
+}
+
+// ReadOtherRequest asks for the fixture response.
+message ReadOtherRequest {}
+
+// ReadOtherResponse acknowledges the fixture request.
+message ReadOtherResponse {}

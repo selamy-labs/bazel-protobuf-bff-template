@@ -31,3 +31,35 @@ go_test(
         "//bff/testing/identity",
     ],
 )
+
+# Every call in the contract is served by this server and used by the page. It reads the date, because an
+# exception ends, so `external` keeps a cached pass from outliving one.
+go_test(
+    name = "calls_test",
+    size = "small",
+    srcs = ["calls_test.go"],
+    data = [
+        "calls_policy.json",
+        "//api:contract",
+        "//api/testdata/contract",
+        "//web/calls:used",
+    ],
+    env = {
+        "CONTRACT": "$(rlocationpath //api:contract)",
+        "PLANTED_CONTRACT": "$(rlocationpath //api/testdata/contract:contract)",
+        "POLICY": "$(rlocationpath calls_policy.json)",
+        "USED": "$(rlocationpath //web/calls:used)",
+    },
+    tags = ["external"],
+    deps = [
+        ":server",
+        "//api:notes_connect_go",
+        "//api:notes_go",
+        "//bff/adapters/memory",
+        "//bff/testing/identity",
+        "@bff_template_quality//calls",
+        "@com_connectrpc_connect_v2//:connect",
+        "@com_connectrpc_connect_v2//connecthttp",
+        "@org_golang_google_protobuf//types/known/emptypb",
+    ],
+)
