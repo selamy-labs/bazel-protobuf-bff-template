@@ -24,7 +24,7 @@ case "$path" in
     ;;
 esac
 for field in "${volatile[@]}"; do
-  kind="$("$YQ" -p=json "$field | tag" "$file")"
+  kind="$("$YQ" -p=json -o=yaml "$field | tag" "$file")"
   if [[ "$kind" != "!!str" ]]; then
     echo "normalize-json: $path: volatile field $field must be a string, found $kind" >&2
     exit 1
