@@ -36,6 +36,24 @@ func (s *Store) Put(ctx context.Context, note ports.Note) error {
 	return nil
 }
 
+// PutIfAbsent stores note only when no note exists for (note.Owner, note.ID).
+func (s *Store) PutIfAbsent(ctx context.Context, note ports.Note) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k := key{note.Owner, note.ID}
+	if _, exists := s.notes[k]; exists {
+		return ports.ErrAlreadyExists
+	}
+	if len(s.notes) >= s.limit {
+		return ports.ErrUnavailable
+	}
+	s.notes[k] = note
+	return nil
+}
+
 // Get returns the owner's note, or ports.ErrNotFound.
 func (s *Store) Get(ctx context.Context, owner, id string) (ports.Note, error) {
 	if err := ctx.Err(); err != nil {

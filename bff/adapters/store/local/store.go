@@ -42,35 +42,63 @@ func (s *Store) path(owner, id string) string {
 	return filepath.Join(s.dir, hex.EncodeToString([]byte(owner)), hex.EncodeToString([]byte(id))+".json")
 }
 
+func (s *Store) writeTemp(target string, note ports.Note) (string, error) {
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		return "", fmt.Errorf("%w: %v", ports.ErrUnavailable, err)
+	}
+	data, err := json.Marshal(record(note))
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", ports.ErrUnavailable, err)
+	}
+	temp, err := os.CreateTemp(filepath.Dir(target), ".put-*")
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", ports.ErrUnavailable, err)
+	}
+	name := temp.Name()
+	if _, err := temp.Write(data); err != nil {
+		_ = temp.Close()
+		_ = os.Remove(name)
+		return "", fmt.Errorf("%w: %v", ports.ErrUnavailable, err)
+	}
+	if err := temp.Close(); err != nil {
+		_ = os.Remove(name)
+		return "", fmt.Errorf("%w: %v", ports.ErrUnavailable, err)
+	}
+	return name, nil
+}
+
 // Put writes the note atomically.
 func (s *Store) Put(ctx context.Context, note ports.Note) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	target := s.path(note.Owner, note.ID)
-	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
-		return fmt.Errorf("%w: %v", ports.ErrUnavailable, err)
-	}
-	data, err := json.Marshal(record(note))
+	name, err := s.writeTemp(target, note)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ports.ErrUnavailable, err)
-	}
-	temp, err := os.CreateTemp(filepath.Dir(target), ".put-*")
-	if err != nil {
-		return fmt.Errorf("%w: %v", ports.ErrUnavailable, err)
-	}
-	name := temp.Name()
-	if _, err := temp.Write(data); err != nil {
-		_ = temp.Close()
-		_ = os.Remove(name)
-		return fmt.Errorf("%w: %v", ports.ErrUnavailable, err)
-	}
-	if err := temp.Close(); err != nil {
-		_ = os.Remove(name)
-		return fmt.Errorf("%w: %v", ports.ErrUnavailable, err)
+		return err
 	}
 	if err := os.Rename(name, target); err != nil {
 		_ = os.Remove(name)
+		return fmt.Errorf("%w: %v", ports.ErrUnavailable, err)
+	}
+	return nil
+}
+
+// PutIfAbsent stores note atomically only if no note already exists for (note.Owner, note.ID).
+func (s *Store) PutIfAbsent(ctx context.Context, note ports.Note) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	target := s.path(note.Owner, note.ID)
+	name, err := s.writeTemp(target, note)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(name) }()
+	if err := os.Link(name, target); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return ports.ErrAlreadyExists
+		}
 		return fmt.Errorf("%w: %v", ports.ErrUnavailable, err)
 	}
 	return nil

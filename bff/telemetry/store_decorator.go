@@ -27,6 +27,11 @@ func (s *store) Put(ctx context.Context, n ports.Note) (err error) {
 	defer func() { end(err) }()
 	return s.next.Put(ctx, n)
 }
+func (s *store) PutIfAbsent(ctx context.Context, n ports.Note) (err error) {
+	ctx, end := s.start(ctx, "put_if_absent")
+	defer func() { end(err) }()
+	return s.next.PutIfAbsent(ctx, n)
+}
 func (s *store) Get(ctx context.Context, owner, id string) (n ports.Note, err error) {
 	ctx, end := s.start(ctx, "get")
 	defer func() { end(err) }()
@@ -56,6 +61,8 @@ func storeOutcome(err error) string {
 		return "UNAVAILABLE"
 	case errors.Is(err, ports.ErrNotFound):
 		return "NOT_FOUND"
+	case errors.Is(err, ports.ErrAlreadyExists):
+		return "ALREADY_EXISTS"
 	case errors.Is(err, context.Canceled):
 		return "CANCELED"
 	case errors.Is(err, context.DeadlineExceeded):

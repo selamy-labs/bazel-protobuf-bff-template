@@ -197,6 +197,10 @@ func (b *blockingStore) Put(ctx context.Context, note ports.Note) error {
 	}
 }
 
+func (b *blockingStore) PutIfAbsent(ctx context.Context, note ports.Note) error {
+	return b.delegate.PutIfAbsent(ctx, note)
+}
+
 func (b *blockingStore) Get(ctx context.Context, owner, id string) (ports.Note, error) {
 	return b.delegate.Get(ctx, owner, id)
 }
@@ -348,6 +352,10 @@ func (u *unresponsiveStore) Put(context.Context, ports.Note) error {
 	u.once.Do(func() { close(u.entered) })
 	<-u.release
 	return ports.ErrUnavailable
+}
+
+func (u *unresponsiveStore) PutIfAbsent(ctx context.Context, note ports.Note) error {
+	return u.Put(ctx, note)
 }
 
 func (u *unresponsiveStore) Get(context.Context, string, string) (ports.Note, error) {

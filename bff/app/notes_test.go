@@ -6,6 +6,7 @@ import (
 	"math/rand"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"testing/quick"
 	"time"
@@ -24,7 +25,7 @@ func TestCreateTrimsTitle(t *testing.T) {
 	notes.now = fixedNonUTCClock()
 
 	// Act
-	created, err := notes.Create(context.Background(), "a", "  title  ", "body")
+	created, err := notes.Create(context.Background(), "a", "  title  ", "body", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +42,7 @@ func TestCreateNormalizesCreateTimeToUTC(t *testing.T) {
 	notes.now = fixedNonUTCClock()
 
 	// Act
-	created, err := notes.Create(context.Background(), "a", "title", "body")
+	created, err := notes.Create(context.Background(), "a", "title", "body", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +58,7 @@ func TestGetReturnsCreatedNoteForOwner(t *testing.T) {
 	notes := New(memory.New(100))
 	notes.now = fixedNonUTCClock()
 	ctx := context.Background()
-	created, err := notes.Create(ctx, "a", "  title  ", "body")
+	created, err := notes.Create(ctx, "a", "  title  ", "body", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +77,7 @@ func TestGetRefusesOtherOwner(t *testing.T) {
 	notes := New(memory.New(100))
 	notes.now = fixedNonUTCClock()
 	ctx := context.Background()
-	created, err := notes.Create(ctx, "a", "title", "body")
+	created, err := notes.Create(ctx, "a", "title", "body", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,6 +127,11 @@ func (s failingStore) Put(context.Context, ports.Note) error {
 	return nil
 }
 
+func (s failingStore) PutIfAbsent(context.Context, ports.Note) error {
+	s.t.Error("PutIfAbsent was called")
+	return nil
+}
+
 func (s failingStore) Get(context.Context, string, string) (ports.Note, error) {
 	s.t.Error("Get was called")
 	return ports.Note{}, nil
@@ -136,7 +142,7 @@ func TestStoreFailureIsReturned(t *testing.T) {
 	notes := New(unavailableStore{})
 
 	// Act
-	_, err := notes.Create(context.Background(), "a", "t", "")
+	_, err := notes.Create(context.Background(), "a", "t", "", "")
 
 	// Assert
 	if !errors.Is(err, ports.ErrUnavailable) {
@@ -147,6 +153,10 @@ func TestStoreFailureIsReturned(t *testing.T) {
 type unavailableStore struct{}
 
 func (unavailableStore) Put(context.Context, ports.Note) error { return ports.ErrUnavailable }
+
+func (unavailableStore) PutIfAbsent(context.Context, ports.Note) error {
+	return ports.ErrUnavailable
+}
 
 func (unavailableStore) Get(context.Context, string, string) (ports.Note, error) {
 	return ports.Note{}, ports.ErrUnavailable
@@ -206,7 +216,7 @@ func TestTitleProperty(t *testing.T) {
 	// Arrange: a stored title is always trimmed, whatever whitespace surrounds it.
 	notes := New(memory.New(100))
 	property := func(prefix, title string) bool {
-		created, err := notes.Create(context.Background(), "a", strings.Repeat(" ", len(prefix)%5)+title, "")
+		created, err := notes.Create(context.Background(), "a", strings.Repeat(" ", len(prefix)%5)+title, "", "")
 		return err == nil && created.Title == strings.TrimSpace(created.Title)
 	}
 
@@ -216,5 +226,137 @@ func TestTitleProperty(t *testing.T) {
 	// Assert
 	if err != nil {
 		t.Fatalf("title trimming property failed: %v", err)
+	}
+}
+
+func TestCreateIdempotencyWithRequestID(t *testing.T) {
+	ctx := context.Background()
+	store := memory.New(100)
+	notes := New(store)
+	now := time.Date(2026, 10, 31, 1, 2, 3, 0, time.UTC)
+	notes.now = func() time.Time { return now }
+
+	// Empty request_id stays non-idempotent.
+	plain1, err := notes.Create(ctx, "ana", "same", "body", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain2, err := notes.Create(ctx, "ana", "same", "body", "")
+	if err != nil || plain2.ID == plain1.ID {
+		t.Fatalf("empty request_id must create distinct notes: id1=%q id2=%q err=%v", plain1.ID, plain2.ID, err)
+	}
+
+	// First idempotent create stores note at original timestamp.
+	first, err := notes.Create(ctx, "ana", "  Hello ", "world", "req-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := ParseName(Name(first.ID)); !ok {
+		t.Fatalf("invalid generated note id %q", first.ID)
+	}
+
+	// Retry with advancing clock and equivalent trimmed title returns original note.
+	now = now.Add(5 * time.Minute)
+	retry, err := notes.Create(ctx, "ana", "Hello", "world", "req-1")
+	if err != nil {
+		t.Fatalf("exact retry failed: %v", err)
+	}
+	if retry != first {
+		t.Fatalf("retry returned %+v; want %+v", retry, first)
+	}
+
+	// Reusing same request_id with changed title or changed body fails with ErrRequestIDConflict.
+	for _, mismatch := range []struct {
+		name, title, body string
+	}{
+		{"changed title", "Different", "world"},
+		{"changed body", "Hello", "different"},
+	} {
+		t.Run(mismatch.name, func(t *testing.T) {
+			_, err := notes.Create(ctx, "ana", mismatch.title, mismatch.body, "req-1")
+			if !errors.Is(err, ErrRequestIDConflict) {
+				t.Fatalf("got %v, want %v", err, ErrRequestIDConflict)
+			}
+			stored, getErr := notes.Get(ctx, "ana", Name(first.ID))
+			if getErr != nil || stored != first {
+				t.Fatalf("stored note changed after conflict: got %+v, %v; want %+v", stored, getErr, first)
+			}
+		})
+	}
+
+	// Same request_id under another subject stays isolated.
+	other, err := notes.Create(ctx, "bob", "Different", "other body", "req-1")
+	if err != nil {
+		t.Fatalf("other owner same request_id: %v", err)
+	}
+	if other.ID == first.ID {
+		t.Fatalf("expected distinct note IDs across subjects, got %q", other.ID)
+	}
+}
+
+func TestIdempotentIDSeparatesLengthBoundaries(t *testing.T) {
+	if idempotentID("a\x00b", "c") == idempotentID("a", "b\x00c") {
+		t.Fatal("idempotentID collided across NUL boundary")
+	}
+	if idempotentID("a:b", "c") == idempotentID("a", "b:c") {
+		t.Fatal("idempotentID collided across colon boundary")
+	}
+}
+
+type getFailingAfterExistsStore struct{}
+
+func (getFailingAfterExistsStore) Put(context.Context, ports.Note) error { return nil }
+func (getFailingAfterExistsStore) PutIfAbsent(context.Context, ports.Note) error {
+	return ports.ErrAlreadyExists
+}
+func (getFailingAfterExistsStore) Get(context.Context, string, string) (ports.Note, error) {
+	return ports.Note{}, ports.ErrUnavailable
+}
+
+func TestCreateIdempotentPropagatesStoreErrors(t *testing.T) {
+	if _, err := New(unavailableStore{}).Create(context.Background(), "ana", "t", "b", "req-1"); !errors.Is(err, ports.ErrUnavailable) {
+		t.Fatalf("PutIfAbsent failure: got %v, want %v", err, ports.ErrUnavailable)
+	}
+	if _, err := New(getFailingAfterExistsStore{}).Create(context.Background(), "ana", "t", "b", "req-1"); !errors.Is(err, ports.ErrUnavailable) {
+		t.Fatalf("Get-after-ErrAlreadyExists failure: got %v, want %v", err, ports.ErrUnavailable)
+	}
+}
+
+func TestCreateIdempotentConcurrentRetriesReturnSameNote(t *testing.T) {
+	notes := New(memory.New(100))
+	ctx := context.Background()
+	const workers = 8
+	results := make(chan ports.Note, workers)
+	errs := make(chan error, workers)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			<-start
+			note, err := notes.Create(ctx, "ana", "Concurrent", "same payload", "req-concurrent")
+			results <- note
+			errs <- err
+		})
+	}
+	close(start)
+	wg.Wait()
+	close(results)
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent create failed: %v", err)
+		}
+	}
+	var expected ports.Note
+	first := true
+	for got := range results {
+		if first {
+			expected = got
+			first = false
+			continue
+		}
+		if got != expected {
+			t.Fatalf("concurrent retry mismatch: got %+v, want %+v", got, expected)
+		}
 	}
 }

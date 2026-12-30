@@ -751,3 +751,21 @@ func TestHungPeerReleasesCallerOnDeadline(t *testing.T) {
 		})
 	}
 }
+
+func TestStorePutIfAbsent(t *testing.T) {
+	owner := mustStartOwner(t, OwnerConfig{Addr: "127.0.0.1:0", StateDir: t.TempDir(), CallerToken: "tok"})
+	store := mustOpenStore(t, owner.Endpoint(), owner.CallerToken())
+	t.Cleanup(store.transport.CloseIdleConnections)
+	first := ports.Note{Owner: "ana", ID: "idem-1", Title: "First", Body: "ok", CreateTime: time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC)}
+	if err := store.PutIfAbsent(context.Background(), first); err != nil {
+		t.Fatalf("initial PutIfAbsent: %v", err)
+	}
+	err := store.PutIfAbsent(context.Background(), ports.Note{Owner: "ana", ID: "idem-1", Title: "Second", Body: "no"})
+	if !errors.Is(err, ports.ErrAlreadyExists) {
+		t.Fatalf("duplicate PutIfAbsent: got %v, want %v", err, ports.ErrAlreadyExists)
+	}
+	got, err := store.Get(context.Background(), "ana", "idem-1")
+	if err != nil || got != first {
+		t.Fatalf("Get after duplicate PutIfAbsent: got %+v (%v), want %+v", got, err, first)
+	}
+}

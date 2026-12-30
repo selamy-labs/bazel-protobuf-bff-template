@@ -16,6 +16,9 @@ func TestSchemaValidationBoundaries(t *testing.T) {
 	note := func(title, body string) *notesv1.CreateNoteRequest {
 		return &notesv1.CreateNoteRequest{Note: &notesv1.Note{Title: title, Body: body}}
 	}
+	withRequestID := func(id string) *notesv1.CreateNoteRequest {
+		return &notesv1.CreateNoteRequest{Note: &notesv1.Note{Title: "a"}, RequestId: id}
+	}
 	cases := []struct {
 		name    string
 		message proto.Message
@@ -39,6 +42,17 @@ func TestSchemaValidationBoundaries(t *testing.T) {
 		{"uppercase id", &notesv1.GetNoteRequest{Name: "notes/A"}, "string.pattern"},
 		{"wrong collection", &notesv1.GetNoteRequest{Name: "tasks/a"}, "string.pattern"},
 		{"trailing newline", &notesv1.GetNoteRequest{Name: "notes/a\n"}, "string.pattern"},
+		{"empty request_id", withRequestID(""), ""},
+		{"shortest request_id", withRequestID("a"), ""},
+		{"uuid request_id", withRequestID("550e8400-e29b-41d4-a716-446655440000"), ""},
+		{"punctuation request_id", withRequestID("req_1.2-ok"), ""},
+		{"longest request_id", withRequestID("a" + strings.Repeat("b", 127)), ""},
+		{"whitespace request_id", withRequestID(" "), "string.pattern"},
+		{"leading hyphen request_id", withRequestID("-abc"), "string.pattern"},
+		{"leading dot request_id", withRequestID(".abc"), "string.pattern"},
+		{"slash request_id", withRequestID("a/b"), "string.pattern"},
+		{"request_id too long", withRequestID("a" + strings.Repeat("b", 128)), "string.pattern"},
+		{"trailing newline request_id", withRequestID("req-1\n"), "string.pattern"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -27,7 +27,9 @@ func Run(t *testing.T, open func(t *testing.T) ports.Store) {
 	}{
 		{"the same id for two owners holds two notes", sameIDTwoOwners},
 		{"a put with the same owner and id replaces the note", putReplaces},
+		{"put_if_absent inserts new note and rejects duplicates", putIfAbsentBehavior},
 		{"an ended context stops Put", endedContextStopsPut},
+		{"an ended context stops PutIfAbsent", endedContextStopsPutIfAbsent},
 		{"an ended context stops Get", endedContextStopsGet},
 		{"a canceled Put stores no note", canceledPutStoresNoNote},
 		{"owners and ids that look like paths stay separate", pathLikeNames},
@@ -95,6 +97,28 @@ func RunDurable(t *testing.T, newStorage func(t *testing.T) func() ports.Store) 
 		// Assert
 		if !errors.Is(err, ports.ErrNotFound) {
 			t.Fatalf("another owner after restart: got %v; want %v", err, ports.ErrNotFound)
+		}
+	})
+
+	t.Run("put_if_absent returns already exists after restart and keeps original", func(t *testing.T) {
+		// Arrange
+		reopened, want := seed(t)
+
+		// Act
+		err := reopened.PutIfAbsent(context.Background(), ports.Note{
+			Owner: "ana",
+			ID:    "n1",
+			Title: "mutated",
+			Body:  "should not replace",
+		})
+		got, getErr := reopened.Get(context.Background(), "ana", "n1")
+
+		// Assert
+		if !errors.Is(err, ports.ErrAlreadyExists) {
+			t.Fatalf("put_if_absent after restart: got %v; want %v", err, ports.ErrAlreadyExists)
+		}
+		if getErr != nil || got != want {
+			t.Fatalf("original note changed after rejected PutIfAbsent: got %+v, %v; want %+v, nil", got, getErr, want)
 		}
 	})
 }
@@ -251,6 +275,67 @@ func putReplaces(t *testing.T, open func(t *testing.T) ports.Store) {
 			t.Fatalf("after overwrite title: got %q; want %q", got.Title, "second")
 		}
 	})
+}
+
+func putIfAbsentBehavior(t *testing.T, open func(t *testing.T) ports.Store) {
+	store := open(t)
+	ctx := context.Background()
+	first := ports.Note{
+		Owner:      "ana",
+		ID:         "n1",
+		Title:      "first",
+		Body:       "original",
+		CreateTime: time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC),
+	}
+	if err := store.PutIfAbsent(ctx, first); err != nil {
+		t.Fatalf("initial PutIfAbsent: %v", err)
+	}
+	got, err := store.Get(ctx, "ana", "n1")
+	if err != nil || got != first {
+		t.Fatalf("read back after PutIfAbsent: got %+v, %v; want %+v", got, err, first)
+	}
+	duplicate := ports.Note{
+		Owner:      "ana",
+		ID:         "n1",
+		Title:      "second",
+		Body:       "overwrite",
+		CreateTime: first.CreateTime.Add(time.Minute),
+	}
+	if err := store.PutIfAbsent(ctx, duplicate); !errors.Is(err, ports.ErrAlreadyExists) {
+		t.Fatalf("duplicate PutIfAbsent: got %v, want %v", err, ports.ErrAlreadyExists)
+	}
+	afterDup, err := store.Get(ctx, "ana", "n1")
+	if err != nil || afterDup != first {
+		t.Fatalf("original note altered after duplicate PutIfAbsent: got %+v, %v; want %+v", afterDup, err, first)
+	}
+	otherOwner := ports.Note{
+		Owner:      "bob",
+		ID:         "n1",
+		Title:      "bob note",
+		Body:       "separate owner",
+		CreateTime: first.CreateTime.Add(2 * time.Minute),
+	}
+	if err := store.PutIfAbsent(ctx, otherOwner); err != nil {
+		t.Fatalf("other owner PutIfAbsent: %v", err)
+	}
+	gotBob, err := store.Get(ctx, "bob", "n1")
+	if err != nil || gotBob != otherOwner {
+		t.Fatalf("bob note: got %+v, %v; want %+v", gotBob, err, otherOwner)
+	}
+}
+
+func endedContextStopsPutIfAbsent(t *testing.T, open func(t *testing.T) ports.Store) {
+	store := open(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := store.PutIfAbsent(ctx, ports.Note{Owner: "ana", ID: "n-canceled"})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("put_if_absent with canceled context: got %v, want %v", err, context.Canceled)
+	}
+	_, getErr := store.Get(context.Background(), "ana", "n-canceled")
+	if !errors.Is(getErr, ports.ErrNotFound) {
+		t.Fatalf("canceled PutIfAbsent stored note: got %v, want %v", getErr, ports.ErrNotFound)
+	}
 }
 
 func endedContextStopsPut(t *testing.T, open func(t *testing.T) ports.Store) {

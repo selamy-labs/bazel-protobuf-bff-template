@@ -151,6 +151,18 @@ func TestInvalidInputNamesTheFieldAndSkipsStorage(t *testing.T) {
 			_, err := h.client.GetNote(ctx, &notesv1.GetNoteRequest{Name: "tasks/1"})
 			return err
 		}, "name", "string.pattern"},
+		{"bad request_id whitespace", func(ctx context.Context) error {
+			_, err := h.client.CreateNote(ctx, &notesv1.CreateNoteRequest{Note: &notesv1.Note{Title: "a"}, RequestId: " "})
+			return err
+		}, "request_id", "string.pattern"},
+		{"bad request_id path", func(ctx context.Context) error {
+			_, err := h.client.CreateNote(ctx, &notesv1.CreateNoteRequest{Note: &notesv1.Note{Title: "a"}, RequestId: "../bad"})
+			return err
+		}, "request_id", "string.pattern"},
+		{"bad request_id length", func(ctx context.Context) error {
+			_, err := h.client.CreateNote(ctx, &notesv1.CreateNoteRequest{Note: &notesv1.Note{Title: "a"}, RequestId: "a" + strings.Repeat("b", 128)})
+			return err
+		}, "request_id", "string.pattern"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -185,6 +197,8 @@ func TestInvalidInputNamesTheFieldAndSkipsStorage(t *testing.T) {
 type panicStore struct{}
 
 func (panicStore) Put(context.Context, ports.Note) error { panic("storage was called") }
+
+func (panicStore) PutIfAbsent(context.Context, ports.Note) error { panic("storage was called") }
 
 func (panicStore) Get(context.Context, string, string) (ports.Note, error) {
 	panic("storage was called")
@@ -301,6 +315,8 @@ func plant(t *testing.T, code connect.Code) *connect.Error {
 type failingStore struct{ err error }
 
 func (s failingStore) Put(context.Context, ports.Note) error { return s.err }
+
+func (s failingStore) PutIfAbsent(context.Context, ports.Note) error { return s.err }
 
 func (s failingStore) Get(context.Context, string, string) (ports.Note, error) {
 	return ports.Note{}, s.err
@@ -428,6 +444,10 @@ func (s watchingStore) Put(ctx context.Context, _ ports.Note) error {
 	<-ctx.Done()
 	s.ended <- ctx.Err()
 	return ctx.Err()
+}
+
+func (s watchingStore) PutIfAbsent(ctx context.Context, note ports.Note) error {
+	return s.Put(ctx, note)
 }
 
 func (s watchingStore) Get(context.Context, string, string) (ports.Note, error) {
@@ -753,5 +773,76 @@ func TestSignInServiceConnectTransport(t *testing.T) {
 		if seen <= 0 || seen > tight.MaxDeadline {
 			t.Fatalf("sign-in deadline %v exceeded max %v", seen, tight.MaxDeadline)
 		}
+	}
+}
+
+func TestCreateNoteRequestIDIdempotencyAndConflict(t *testing.T) {
+	h := start(t, memory.New(100), true)
+	ctx := context.Background()
+
+	// Empty request_id stays non-idempotent.
+	p1, err := h.client.CreateNote(as(ctx, "ana"), &notesv1.CreateNoteRequest{Note: &notesv1.Note{Title: "t", Body: "b"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2, err := h.client.CreateNote(as(ctx, "ana"), &notesv1.CreateNoteRequest{Note: &notesv1.Note{Title: "t", Body: "b"}})
+	if err != nil || p1.GetNote().GetName() == p2.GetNote().GetName() {
+		t.Fatalf("empty request_id must create distinct notes: %q vs %q (err=%v)", p1.GetNote().GetName(), p2.GetNote().GetName(), err)
+	}
+
+	sameNote := func(got, want *notesv1.Note) bool {
+		return got.GetName() == want.GetName() &&
+			got.GetTitle() == want.GetTitle() &&
+			got.GetBody() == want.GetBody() &&
+			got.GetCreateTime().AsTime().Equal(want.GetCreateTime().AsTime())
+	}
+
+	// Exact retry returns the original note even if ignored output-only fields vary.
+	created, err := h.client.CreateNote(as(ctx, "ana"), &notesv1.CreateNoteRequest{
+		Note:      &notesv1.Note{Name: "notes/ignored-1", Title: "  hello ", Body: "body"},
+		RequestId: "req-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	retry, err := h.client.CreateNote(as(ctx, "ana"), &notesv1.CreateNoteRequest{
+		Note:      &notesv1.Note{Name: "notes/ignored-2", Title: "hello", Body: "body"},
+		RequestId: "req-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameNote(retry.GetNote(), created.GetNote()) {
+		t.Fatalf("retry returned %+v, want %+v", retry.GetNote(), created.GetNote())
+	}
+
+	// Changed payload with same request_id fails with already_exists without mutating original note.
+	_, err = h.client.CreateNote(as(ctx, "ana"), &notesv1.CreateNoteRequest{
+		Note:      &notesv1.Note{Title: "changed", Body: "body"},
+		RequestId: "req-1",
+	})
+	requireCode(t, err, connect.CodeAlreadyExists)
+
+	_, err = h.client.CreateNote(as(ctx, "ana"), &notesv1.CreateNoteRequest{
+		Note:      &notesv1.Note{Title: "hello", Body: "changed"},
+		RequestId: "req-1",
+	})
+	requireCode(t, err, connect.CodeAlreadyExists)
+
+	read, err := h.client.GetNote(as(ctx, "ana"), &notesv1.GetNoteRequest{Name: created.GetNote().GetName()})
+	if err != nil || !sameNote(read.GetNote(), created.GetNote()) {
+		t.Fatalf("stored note changed after conflict: got %+v (%v), want %+v", read.GetNote(), err, created.GetNote())
+	}
+
+	// Another subject can reuse the same request_id independently.
+	other, err := h.client.CreateNote(as(ctx, "bob"), &notesv1.CreateNoteRequest{
+		Note:      &notesv1.Note{Title: "changed", Body: "other"},
+		RequestId: "req-1",
+	})
+	if err != nil {
+		t.Fatalf("other subject reuse failed: %v", err)
+	}
+	if other.GetNote().GetName() == created.GetNote().GetName() {
+		t.Fatalf("expected distinct note names across subjects, got %q", other.GetNote().GetName())
 	}
 }
