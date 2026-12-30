@@ -49,5 +49,8 @@ js_library(
         "*.ts",
         "*.tsx",
     ]),
-    visibility = ["//web/lint:__pkg__"],
+    visibility = [
+        "//web/calls:__pkg__",
+        "//web/lint:__pkg__",
+    ],
 )

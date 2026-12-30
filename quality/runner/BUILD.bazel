@@ -45,6 +45,7 @@ go_test(
     size = "medium",
     srcs = [
         "artifact_test.go",
+        "calls_policy_test.go",
         "native_bazel_test.go",
         "runner_test.go",
         "summary_test.go",
@@ -52,10 +53,14 @@ go_test(
     data = [
         "//:registry.textproto",
         "//:rules.textproto",
+        "//adapters:from_base.sh",
+        "//calls:calls_bin",
     ],
     embed = [":runner"],
     env = {
+        "CALLS_EVALUATOR": "$(rlocationpath //calls:calls_bin)",
         "CATALOG": "$(rlocationpath //:rules.textproto)",
+        "FROM_BASE": "$(rlocationpath //adapters:from_base.sh)",
         "REGISTRY": "$(rlocationpath //:registry.textproto)",
     },
     deps = [

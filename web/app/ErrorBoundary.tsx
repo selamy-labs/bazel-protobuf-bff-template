@@ -1,4 +1,4 @@
-import { Component, type ErrorInfo, type ReactElement, type ReactNode } from "react";
+import { Component, type ErrorInfo, type ReactNode } from "react";
 
 /**
  * A render error inside the boundary shows one message instead of a blank page. React only offers
@@ -25,9 +25,4 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { failed: 
     }
     return this.props.children;
   }
-}
-
-/** Throws while rendering. Only the development build can reach it, through a planted URL fragment. */
-export function RenderFault(): ReactElement {
-  throw new Error("planted render error");
 }

@@ -1,0 +1,60 @@
+load("@aspect_rules_js//js:defs.bzl", "js_binary", "js_run_binary", "js_test")
+load("//web/app:entries.bzl", "PRODUCTION_ENTRY")
+
+# What the page's sources need to type-check. The analysis refuses a client that does not.
+CLIENT_DEPS = [
+    "//:node_modules/@bufbuild/protobuf",
+    "//:node_modules/@connectrpc/connect",
+    "//:node_modules/@connectrpc/connect-web",
+    "//:node_modules/@types/react",
+    "//:node_modules/@types/react-dom",
+    "//:node_modules/react",
+    "//:node_modules/react-dom",
+    "//:node_modules/typescript",
+    "//:tsconfig",
+    "//api:auth_ts_gen",
+    "//api:notes_ts_gen",
+]
+
+js_binary(
+    name = "used_bin",
+    copy_data_to_bin = False,  # The script stays in the module, and resolves TypeScript from the working directory.
+    entry_point = "@bff_template_quality//calls:used.mjs",
+)
+
+# The calls the production page uses, read from its entry point: a call, a tab and where.
+js_run_binary(
+    name = "used",
+    srcs = CLIENT_DEPS + [
+        "//web/app:lint_srcs",
+        "//web/app/signin:lint_srcs",
+        "//web/client:lint_srcs",
+    ],
+    args = [
+        "tsconfig.json",
+        "web/app/" + PRODUCTION_ENTRY,
+    ],
+    mnemonic = "UsedCalls",
+    stdout = "used.tsv",
+    tool = ":used_bin",
+    use_execroot_entry_point = False,
+    visibility = ["//bff/server:__pkg__"],
+)
+
+js_test(
+    name = "used_test",
+    size = "medium",  # Each case type-checks the page in its own process.
+    args = ["--test"],
+    data = CLIENT_DEPS + glob(["testdata/**"]) + [
+        "//web/app:lint_srcs",
+        "//web/app/signin:lint_srcs",
+        "//web/client:lint_srcs",
+        "@bff_template_quality//calls:used.mjs",
+    ],
+    entry_point = "used.test.mjs",
+    env = {
+        "PRODUCTION_ENTRY": "web/app/" + PRODUCTION_ENTRY,
+        "USED": "$(rootpath @bff_template_quality//calls:used.mjs)",
+    },
+    no_copy_to_bin = ["@bff_template_quality//calls:used.mjs"],
+)

@@ -2,14 +2,17 @@ load("@aspect_rules_js//js:defs.bzl", "js_library")
 load("@aspect_rules_ts//ts:defs.bzl", "ts_project")
 load("@npm//:vite/package_json.bzl", vite = "bin")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load(":entries.bzl", "DEVELOPMENT_ENTRY", "PRODUCTION_ENTRY")
 
 ts_project(
     name = "app",
     srcs = [
         "App.tsx",
         "ErrorBoundary.tsx",
-        "main.tsx",
+        "mount.tsx",
         "test-identity.tsx",
+        DEVELOPMENT_ENTRY,
+        PRODUCTION_ENTRY,
     ],
     declaration = True,
     transpiler = "tsc",
@@ -47,6 +50,7 @@ vite.vite(
         "production",
     ],
     chdir = package_name(),
+    env = {"BFF_WEB_ENTRY": PRODUCTION_ENTRY.replace(".tsx", ".js")},
     out_dirs = ["dist"],
     visibility = [
         "//bff/cmd/bff:__pkg__",
@@ -66,6 +70,7 @@ vite.vite(
         "test-identity",
     ],
     chdir = package_name(),
+    env = {"BFF_WEB_ENTRY": DEVELOPMENT_ENTRY.replace(".tsx", ".js")},
     out_dirs = ["dist_dev"],
     visibility = [
         "//:__pkg__",
@@ -94,5 +99,8 @@ js_library(
         "*.mjs",
         "*.tsx",
     ]),
-    visibility = ["//web/lint:__pkg__"],
+    visibility = [
+        "//web/calls:__pkg__",
+        "//web/lint:__pkg__",
+    ],
 )
