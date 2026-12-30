@@ -27,6 +27,7 @@ go_test(
     deps = [
         "//bff/adapters/memory",
         "//bff/identity",
+        "//bff/ports",
         "//bff/testing/identity",
     ],
 )

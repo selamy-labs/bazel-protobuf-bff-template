@@ -501,3 +501,44 @@ func TestOIDCRelayExchangeRejectsMismatchedClientIDWithoutOutboundHTTP(t *testin
 		t.Fatalf("expected valid Exchange to succeed with 2 requests, got tok=%q err=%v hits=%d", tok, err, hits.Load())
 	}
 }
+
+func TestShutdownBoundPrecedence(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		env  map[string]string
+		want time.Duration
+	}{
+		{name: "default is 5s", want: 5 * time.Second},
+		{name: "env overrides default", env: map[string]string{"BFF_SHUTDOWN_BOUND": "7s"}, want: 7 * time.Second},
+		{name: "flag overrides env", args: []string{"--shutdown-bound=4s"}, env: map[string]string{"BFF_SHUTDOWN_BOUND": "7s"}, want: 4 * time.Second},
+	}
+	issuer := []string{
+		"--allowed-origin=https://app.example.com",
+		"--verifier-issuer=https://issuer.example/",
+		"--verifier-audience=bff",
+		"--verifier-jwks-url=https://issuer.example/jwks",
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Arrange
+			env := func(k string) string { return tc.env[k] }
+			args := append(append([]string{}, issuer...), tc.args...)
+
+			// Act
+			parsed, err := parse(args, env)
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			cfg, err := configure(parsed, withVerifier)
+			if err != nil {
+				t.Fatalf("configure: %v", err)
+			}
+
+			// Assert
+			if cfg.Listener.ShutdownBound != tc.want {
+				t.Fatalf("ShutdownBound = %v, want %v", cfg.Listener.ShutdownBound, tc.want)
+			}
+		})
+	}
+}

@@ -48,6 +48,7 @@ type ListenerLimits struct {
 // The listener's invariants: a drain beyond thirty seconds would hold a rollout, and headers stay small.
 const (
 	shutdownCeiling    = 30 * time.Second
+	cancelWaitBound    = 500 * time.Millisecond
 	headerBytesFloor   = 1 << 10
 	headerBytesCeiling = 1 << 20
 )
@@ -85,6 +86,7 @@ type Config struct {
 	Stdout        io.Writer
 	Calls         CallLimits
 	Listener      ListenerLimits
+	connState     func(net.Conn, http.ConnState)
 }
 
 // Check refuses a configuration before anything is served.
@@ -162,8 +164,9 @@ type readyEvent struct {
 	Identity string `json:"identity"`
 }
 
-// Run serves until ctx ends, then drains for a bounded time. It prints one ready event once the
-// listener is open.
+// Run serves until ctx ends, then drains for ShutdownBound. If requests remain active on expiry,
+// Run cancels their base context, runs a brief second shutdown pass so handlers unwind and flush
+// responses, and then closes any remaining connections.
 func Run(ctx context.Context, config Config) error {
 	if err := config.Check(); err != nil {
 		return err
@@ -172,8 +175,12 @@ func Run(ctx context.Context, config Config) error {
 	if err != nil {
 		return err
 	}
+	baseCtx, cancelBase := context.WithCancel(context.Background())
+	defer cancelBase()
 	server := &http.Server{
 		Handler:           NewHandler(config),
+		BaseContext:       func(net.Listener) context.Context { return baseCtx },
+		ConnState:         config.connState,
 		ReadHeaderTimeout: config.Listener.ReadHeaderTimeout,
 		ReadTimeout:       config.Listener.ReadTimeout,
 		WriteTimeout:      config.Calls.MaxDeadline + 5*time.Second, // derived: a whole call, then the write
@@ -199,6 +206,10 @@ func Run(ctx context.Context, config Config) error {
 	drain, cancel := context.WithTimeout(context.Background(), config.Listener.ShutdownBound)
 	defer cancel()
 	if err := server.Shutdown(drain); err != nil {
+		cancelBase()
+		finalize, finalizeCancel := context.WithTimeout(context.Background(), min(config.Listener.ShutdownBound, cancelWaitBound))
+		defer finalizeCancel()
+		_ = server.Shutdown(finalize)
 		return errors.Join(err, server.Close())
 	}
 	return nil
