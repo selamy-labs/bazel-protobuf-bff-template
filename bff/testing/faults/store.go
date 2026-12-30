@@ -48,6 +48,14 @@ func (s Store) Put(ctx context.Context, note ports.Note) error {
 	return s.Next.Put(ctx, note)
 }
 
+// PutIfAbsent injects the owner's fault, or inserts the note if absent.
+func (s Store) PutIfAbsent(ctx context.Context, note ports.Note) error {
+	if err := inject(ctx, note.Owner); err != nil {
+		return err
+	}
+	return s.Next.PutIfAbsent(ctx, note)
+}
+
 // Get injects the owner's fault, or reads the note.
 func (s Store) Get(ctx context.Context, owner, id string) (ports.Note, error) {
 	if err := inject(ctx, owner); err != nil {

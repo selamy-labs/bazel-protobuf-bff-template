@@ -147,8 +147,7 @@ func (s *Store) call(ctx context.Context, method, target string, body []byte) (*
 	return response, nil
 }
 
-// Put writes the note as one object; a later put with the same owner and id replaces it.
-func (s *Store) Put(ctx context.Context, note ports.Note) error {
+func (s *Store) put(ctx context.Context, note ports.Note, ifAbsent bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -160,15 +159,31 @@ func (s *Store) Put(ctx context.Context, note ports.Note) error {
 		return fmt.Errorf("%w: note exceeds object byte limit", ports.ErrUnavailable)
 	}
 	target := s.settings.Endpoint + "/upload/storage/v1/b/" + url.PathEscape(s.settings.Bucket) + "/o?uploadType=media&name=" + url.QueryEscape(s.name(note.Owner, note.ID))
+	if ifAbsent {
+		target += "&ifGenerationMatch=0"
+	}
 	response, err := s.call(ctx, http.MethodPost, target, data)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = response.Body.Close() }()
+	if ifAbsent && response.StatusCode == http.StatusPreconditionFailed {
+		return ports.ErrAlreadyExists
+	}
 	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("%w: the bucket answered %d to a put", ports.ErrUnavailable, response.StatusCode)
 	}
 	return nil
+}
+
+// Put writes the note as one object; a later put with the same owner and id replaces it.
+func (s *Store) Put(ctx context.Context, note ports.Note) error {
+	return s.put(ctx, note, false)
+}
+
+// PutIfAbsent creates the object only if no object exists at that key yet.
+func (s *Store) PutIfAbsent(ctx context.Context, note ports.Note) error {
+	return s.put(ctx, note, true)
 }
 
 // Get reads the owner's note, or ports.ErrNotFound.

@@ -140,3 +140,21 @@ func TestNoLimitIsNoDefault(t *testing.T) {
 		t.Fatalf("zero-limit store put: got %v, want %v", err, ports.ErrUnavailable)
 	}
 }
+
+func TestPutIfAbsentLimitsAndDuplicates(t *testing.T) {
+	ctx := context.Background()
+	store := New(1)
+	if err := store.PutIfAbsent(ctx, ports.Note{Owner: "a", ID: "1", Title: "first"}); err != nil {
+		t.Fatalf("first PutIfAbsent: %v", err)
+	}
+	// Existing key on a full store reports ErrAlreadyExists rather than ErrUnavailable.
+	if err := store.PutIfAbsent(ctx, ports.Note{Owner: "a", ID: "1", Title: "dup"}); !errors.Is(err, ports.ErrAlreadyExists) {
+		t.Fatalf("duplicate on full store: got %v, want %v", err, ports.ErrAlreadyExists)
+	}
+	if err := store.PutIfAbsent(ctx, ports.Note{Owner: "a", ID: "2", Title: "over"}); !errors.Is(err, ports.ErrUnavailable) {
+		t.Fatalf("new key on full store: got %v, want %v", err, ports.ErrUnavailable)
+	}
+	if err := New(0).PutIfAbsent(ctx, ports.Note{Owner: "a", ID: "1"}); !errors.Is(err, ports.ErrUnavailable) {
+		t.Fatalf("zero-limit PutIfAbsent: got %v, want %v", err, ports.ErrUnavailable)
+	}
+}

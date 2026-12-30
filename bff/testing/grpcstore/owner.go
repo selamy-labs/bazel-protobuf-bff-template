@@ -39,6 +39,9 @@ const OwnerHeader = "x-notes-owner"
 // CallerTokenHeader carries the BFF service credential proving the caller is the BFF, never a direct client.
 const CallerTokenHeader = "x-bff-caller-token"
 
+// IfAbsentHeader triggers insert-if-absent semantics on downstream CreateNote calls.
+const IfAbsentHeader = "x-bff-if-absent"
+
 const (
 	servicePathPrefix = "/template.notes.v1.NoteService/"
 	createNotePath    = servicePathPrefix + "CreateNote"
@@ -51,6 +54,7 @@ const (
 	grpcStatusOK              = 0
 	grpcStatusInvalidArgument = 3
 	grpcStatusNotFound        = 5
+	grpcStatusAlreadyExists   = 6
 	grpcStatusUnimplemented   = 12
 	grpcStatusUnavailable     = 14
 )
@@ -543,7 +547,22 @@ func (h *noteHandler) CreateNote(ctx context.Context, req *notesv1.CreateNoteReq
 		createTime = noteReq.GetCreateTime().AsTime().UTC()
 	}
 	note := ports.Note{Owner: owner, ID: id, Title: title, Body: body, CreateTime: createTime}
-	if err := h.owner.store.Put(ctx, note); err != nil {
+	ifAbsent := false
+	if info, ok := connect.CallInfoForServerContext(ctx); ok && info.RequestHeader().Get(IfAbsentHeader) == "1" {
+		ifAbsent = true
+	}
+	var storeErr error
+	if ifAbsent {
+		storeErr = h.owner.store.PutIfAbsent(ctx, note)
+	} else {
+		storeErr = h.owner.store.Put(ctx, note)
+	}
+	if errors.Is(storeErr, ports.ErrAlreadyExists) {
+		trace.status = "already_exists"
+		trace.grpcStatus = grpcStatusAlreadyExists
+		return nil, connect.NewError(connect.CodeAlreadyExists, "note already exists")
+	}
+	if storeErr != nil {
 		trace.status = "unavailable"
 		trace.grpcStatus = grpcStatusUnavailable
 		return nil, connect.NewError(connect.CodeUnavailable, "store unavailable")

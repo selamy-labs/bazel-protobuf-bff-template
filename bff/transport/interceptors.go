@@ -10,6 +10,7 @@ import (
 
 	connect "connectrpc.com/connect/v2"
 
+	"example.com/bfftemplate/bff/app"
 	"example.com/bfftemplate/bff/identity"
 	"example.com/bfftemplate/bff/ports"
 )
@@ -64,6 +65,8 @@ func contractError(ctx context.Context, logger *slog.Logger, spec connect.Spec, 
 		return connect.NewError(connect.CodeDeadlineExceeded, "the request took too long")
 	case errors.Is(err, context.Canceled):
 		return connect.NewError(connect.CodeCanceled, "the request was cancelled")
+	case errors.Is(err, app.ErrRequestIDConflict):
+		return connect.NewError(connect.CodeAlreadyExists, "request_id was already used with a different payload")
 	case errors.As(err, &untrusted):
 		return internal(ctx, logger, spec, err)
 	case errors.As(err, &public) && public.Code() != connect.CodeInternal && public.Code() != connect.CodeUnknown:

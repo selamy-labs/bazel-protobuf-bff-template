@@ -107,7 +107,7 @@ func (n notes) CreateNote(ctx context.Context, req *notesv1.CreateNoteRequest) (
 	if err != nil {
 		return nil, err
 	}
-	note, err := n.app.Create(ctx, principal.Subject, req.GetNote().GetTitle(), req.GetNote().GetBody())
+	note, err := n.app.Create(ctx, principal.Subject, req.GetNote().GetTitle(), req.GetNote().GetBody(), req.GetRequestId())
 	if err != nil {
 		return nil, fromDownstream(err)
 	}

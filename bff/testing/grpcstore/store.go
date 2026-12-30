@@ -64,14 +64,18 @@ func (s *Store) withCallDeadline(ctx context.Context) (context.Context, context.
 	return context.WithTimeout(ctx, s.callTimeout)
 }
 
-// Put writes note to the downstream Notes gRPC owner.
-func (s *Store) Put(ctx context.Context, note ports.Note) error {
+func (s *Store) put(ctx context.Context, note ports.Note, ifAbsent bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	callCtx, cancel := s.withCallDeadline(ctx)
 	defer cancel()
-	reqCtx := withBFFCaller(callCtx, note.Owner, s.token)
+	reqCtx, info := connect.NewClientContext(callCtx)
+	info.RequestHeader().Set(OwnerHeader, note.Owner)
+	info.RequestHeader().Set(CallerTokenHeader, s.token)
+	if ifAbsent {
+		info.RequestHeader().Set(IfAbsentHeader, "1")
+	}
 	_, err := s.client.CreateNote(reqCtx, &notesv1.CreateNoteRequest{
 		Note: &notesv1.Note{
 			Name:       namePrefix + note.ID,
@@ -81,6 +85,16 @@ func (s *Store) Put(ctx context.Context, note ports.Note) error {
 		},
 	})
 	return mapRPCError(callCtx, err)
+}
+
+// Put writes note to the downstream Notes gRPC owner.
+func (s *Store) Put(ctx context.Context, note ports.Note) error {
+	return s.put(ctx, note, false)
+}
+
+// PutIfAbsent writes note to the downstream Notes gRPC owner only if absent.
+func (s *Store) PutIfAbsent(ctx context.Context, note ports.Note) error {
+	return s.put(ctx, note, true)
 }
 
 // Get reads owner's note from the downstream Notes gRPC owner.
@@ -130,6 +144,8 @@ func mapRPCError(ctx context.Context, err error) error {
 	switch connectErr.Code() {
 	case connect.CodeNotFound:
 		return ports.ErrNotFound
+	case connect.CodeAlreadyExists:
+		return ports.ErrAlreadyExists
 	case connect.CodeUnavailable:
 		return fmt.Errorf("%w: %v", ports.ErrUnavailable, connectErr)
 	case connect.CodeDeadlineExceeded:

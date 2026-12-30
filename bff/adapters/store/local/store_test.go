@@ -390,3 +390,32 @@ func TestPathEndsWithJSONExtensionProperty(t *testing.T) {
 		t.Fatalf("path extension property failed: %v", err)
 	}
 }
+
+func TestPutIfAbsentErrorBranches(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. writeTemp fails when base path is an existing file.
+	root := t.TempDir()
+	blocker := filepath.Join(root, "blocked")
+	if err := os.WriteFile(blocker, []byte("file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := (&Store{dir: blocker}).PutIfAbsent(ctx, ports.Note{Owner: "ana", ID: "n1", Title: "t"})
+	if !errors.Is(err, ports.ErrUnavailable) {
+		t.Fatalf("blocked PutIfAbsent: got %v, want %v", err, ports.ErrUnavailable)
+	}
+
+	// 2. Non-ErrExist os.Link failure (filename exceeds NAME_MAX) returns ErrUnavailable and removes temp file.
+	dir := filepath.Join(root, "notes")
+	store := openStore(t, dir)
+	tooLongID := strings.Repeat("a", 200)
+	err = store.PutIfAbsent(ctx, ports.Note{Owner: "ana", ID: tooLongID, Title: "t"})
+	if !errors.Is(err, ports.ErrUnavailable) || errors.Is(err, ports.ErrAlreadyExists) {
+		t.Fatalf("overlong id PutIfAbsent: got %v, want %v", err, ports.ErrUnavailable)
+	}
+	ownerDir := filepath.Dir(store.path("ana", tooLongID))
+	entries := mustReadDirNames(t, ownerDir)
+	if len(entries) != 0 {
+		t.Fatalf("temp file leaked after failed PutIfAbsent: %v", entries)
+	}
+}

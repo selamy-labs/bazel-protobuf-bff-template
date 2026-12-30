@@ -47,6 +47,11 @@ message Note {
 message CreateNoteRequest {
   // The note to store. Its output-only fields are ignored.
   Note note = 1 [(buf.validate.field).required = true];
+
+  // Optional client-chosen idempotency key. Reusing the same key for the same caller and
+  // payload returns the original note; reusing it with a different payload fails with
+  // already_exists.
+  string request_id = 2 [(buf.validate.field).string.pattern = "^(|[A-Za-z0-9][A-Za-z0-9._-]{0,127})$"];
 }
 
 // CreateNoteResponse carries the stored note.

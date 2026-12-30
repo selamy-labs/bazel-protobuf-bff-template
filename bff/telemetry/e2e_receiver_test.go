@@ -219,6 +219,9 @@ func (s *captureStore) Put(ctx context.Context, n ports.Note) error {
 	s.log.InfoContext(ctx, "store complete", "owner_id", n.Owner, "body", n.Body, "error.type", "OK")
 	return s.next.Put(ctx, n)
 }
+func (s *captureStore) PutIfAbsent(ctx context.Context, n ports.Note) error {
+	return s.next.PutIfAbsent(ctx, n)
+}
 func (s *captureStore) Get(ctx context.Context, o, id string) (ports.Note, error) {
 	return s.next.Get(ctx, o, id)
 }
@@ -532,6 +535,12 @@ func TestConfigAndAttributeRefusals(t *testing.T) {
 	s, _ := r.DecorateStore(memory.New(1))
 	if !errors.Is(s.Put(ctx, ports.Note{}), context.Canceled) {
 		t.Fatal("context/error identity changed")
+	}
+	if err := s.PutIfAbsent(context.Background(), ports.Note{Owner: "ana", ID: "dup"}); err != nil {
+		t.Fatalf("initial PutIfAbsent failed: %v", err)
+	}
+	if !errors.Is(s.PutIfAbsent(context.Background(), ports.Note{Owner: "ana", ID: "dup"}), ports.ErrAlreadyExists) {
+		t.Fatal("PutIfAbsent ErrAlreadyExists identity changed")
 	}
 }
 

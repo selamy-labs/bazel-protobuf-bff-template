@@ -87,6 +87,12 @@ func (b *bucket) handle(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
+		if r.URL.Query().Get("ifGenerationMatch") == "0" {
+			if _, exists := b.objects[name]; exists {
+				w.WriteHeader(http.StatusPreconditionFailed)
+				return
+			}
+		}
 		data, _ := io.ReadAll(r.Body)
 		b.objects[name] = data
 		_, _ = io.WriteString(w, `{"name":"`+name+`"}`)
@@ -606,5 +612,23 @@ func TestSettingsBoundaryValuesAccepted(t *testing.T) {
 				t.Fatalf("%s: got %v; want nil", tc.name, err)
 			}
 		})
+	}
+}
+
+func TestPutVsPutIfAbsentPreconditionHandling(t *testing.T) {
+	b := newBucket(t)
+	store := b.open(t)
+	ctx := context.Background()
+
+	b.status = http.StatusPreconditionFailed
+	if err := store.Put(ctx, ports.Note{Owner: "ana", ID: "n1", Title: "t"}); !errors.Is(err, ports.ErrUnavailable) || errors.Is(err, ports.ErrAlreadyExists) {
+		t.Fatalf("Put on 412: got %v, want %v", err, ports.ErrUnavailable)
+	}
+	if err := store.PutIfAbsent(ctx, ports.Note{Owner: "ana", ID: "n1", Title: "t"}); !errors.Is(err, ports.ErrAlreadyExists) {
+		t.Fatalf("PutIfAbsent on 412: got %v, want %v", err, ports.ErrAlreadyExists)
+	}
+	b.status = http.StatusInternalServerError
+	if err := store.PutIfAbsent(ctx, ports.Note{Owner: "ana", ID: "n1", Title: "t"}); !errors.Is(err, ports.ErrUnavailable) {
+		t.Fatalf("PutIfAbsent on 500: got %v, want %v", err, ports.ErrUnavailable)
 	}
 }
