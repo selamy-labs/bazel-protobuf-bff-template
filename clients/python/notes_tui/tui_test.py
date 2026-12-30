@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import http.server
+import os
 import subprocess
 import tempfile
 import threading
@@ -15,6 +17,9 @@ from bff_only import check_python_client_file, check_python_client_source
 from google.protobuf import timestamp_pb2
 from template.notes.v1 import notes_connect, notes_pb2
 from textual.widgets import Button, Input, Static
+
+_DEFAULT_ORIGIN = object()
+_USAGE_EXIT = 2
 
 
 class _FakeNotesReader:
@@ -343,7 +348,9 @@ class NotesTuiPilotTest(unittest.IsolatedAsyncioTestCase):
         server.start()
 
         # Seed one synthetic note via the shared generated Connect client as ana.
-        ana_client = notes_connect.NoteServiceClient(server.endpoint, test_subject="ana", timeout_seconds=5.0)
+        ana_client = notes_connect.NoteServiceClient(
+            server.endpoint, allowed_origin=server.endpoint, test_subject="ana", timeout_seconds=5.0
+        )
         created = ana_client.create_note(
             notes_pb2.CreateNoteRequest(
                 note=notes_pb2.Note(
@@ -395,7 +402,9 @@ class NotesTuiPilotTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn("Validation violations:", _widget_text(ana_app, "#error-panel"))
 
         # 2. Cross-subject refusal as bob -> real server not_found.
-        bob_client = notes_connect.NoteServiceClient(server.endpoint, test_subject="bob", timeout_seconds=5.0)
+        bob_client = notes_connect.NoteServiceClient(
+            server.endpoint, allowed_origin=server.endpoint, test_subject="bob", timeout_seconds=5.0
+        )
         bob_app = notes_tui_app.NotesTuiApp(
             bob_client,
             endpoint_label=f"{server.endpoint} (subject=bob)",
@@ -410,7 +419,9 @@ class NotesTuiPilotTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn("active subject", _widget_text(bob_app, "#error-panel"))
 
         # 3. Missing auth -> real server unauthenticated.
-        anon_client = notes_connect.NoteServiceClient(server.endpoint, timeout_seconds=5.0)
+        anon_client = notes_connect.NoteServiceClient(
+            server.endpoint, allowed_origin=server.endpoint, timeout_seconds=5.0
+        )
         anon_app = notes_tui_app.NotesTuiApp(
             anon_client,
             endpoint_label=f"{server.endpoint} (unauthenticated)",
@@ -428,11 +439,23 @@ class NotesTuiBinaryCliFlagsTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tui_bin = str(Path(required_env("NOTES_TUI_BIN")).resolve())
 
-    def _run_tui(self, *args: str) -> subprocess.CompletedProcess[str]:
+    def _run_tui(
+        self,
+        *args: str,
+        bff_origin: str | None | object = _DEFAULT_ORIGIN,
+    ) -> subprocess.CompletedProcess[str]:
+        env = os.environ.copy()
+        if bff_origin is _DEFAULT_ORIGIN:
+            env["NOTES_BFF_ORIGIN"] = "http://127.0.0.1:8080"
+        elif bff_origin is None:
+            env.pop("NOTES_BFF_ORIGIN", None)
+        else:
+            env["NOTES_BFF_ORIGIN"] = str(bff_origin)
         return subprocess.run(
             [self.tui_bin, *args],
             capture_output=True,
             text=True,
+            env=env,
             timeout=15,
             check=False,
         )
@@ -445,16 +468,24 @@ class NotesTuiBinaryCliFlagsTest(unittest.TestCase):
             self.assertIn(flag, combined)
 
         cases = [
-            ((), "--endpoint is required"),
-            (("extra", "--endpoint=http://127.0.0.1:8080"), "unexpected positional"),
-            (("--endpoint=https://example.invalid", "--subject=ana"), "loopback"),
-            (("--endpoint=http://example.invalid", "--bearer_token=secret-tok"), "https://"),
-            (("--endpoint=http://127.0.0.1:8080", "--subject=ana", "--bearer_token=tok"), "at most one"),
-            (("--endpoint=http://127.0.0.1:8080", "--subject=ana", "--timeout_seconds=0"), "positive finite"),
+            ((), "NOTES_BFF_ORIGIN", None),
+            (("extra", "--endpoint=http://127.0.0.1:8080"), "unexpected positional", _DEFAULT_ORIGIN),
+            (("--endpoint=https://example.invalid", "--subject=ana"), "loopback", "https://example.invalid"),
+            (("--endpoint=http://example.invalid", "--bearer_token=secret-tok"), "https://", "http://example.invalid"),
+            (
+                ("--endpoint=http://127.0.0.1:8080", "--subject=ana", "--bearer_token=tok"),
+                "at most one",
+                _DEFAULT_ORIGIN,
+            ),
+            (
+                ("--endpoint=http://127.0.0.1:8080", "--subject=ana", "--timeout_seconds=0"),
+                "positive finite",
+                _DEFAULT_ORIGIN,
+            ),
         ]
-        for args, expected in cases:
+        for args, expected, origin in cases:
             with self.subTest(args=args):
-                res = self._run_tui(*args)
+                res = self._run_tui(*args, bff_origin=origin)
                 self.assertEqual(res.returncode, 2, f"stdout={res.stdout!r} stderr={res.stderr!r}")
                 self.assertIn(expected, res.stderr)
 
@@ -463,6 +494,104 @@ class NotesTuiBinaryCliFlagsTest(unittest.TestCase):
         assert check_python_client_file(required_env("NOTES_TUI_APP_SRC")) == []
         assert check_python_client_source("import requests\n")
         assert check_python_client_source('ENDPOINT = "http://127.0.0.1:9090/direct"\n')
+
+    def test_configured_origin_binding_rejects_mismatched_endpoints_before_network(self) -> None:
+        trap_hits: list[tuple[str, str | None]] = []
+
+        class _TrapHandler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                trap_hits.append((self.path, self.headers.get("Authorization")))
+                self.send_response(200)
+                self.end_headers()
+
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+        class _Server(http.server.ThreadingHTTPServer):
+            allow_reuse_address = True
+            daemon_threads = True
+
+        server = _Server(("127.0.0.1", 0), _TrapHandler)
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+
+        def _cleanup() -> None:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+
+        self.addCleanup(_cleanup)
+        thread.start()
+        trap_port = int(server.server_address[1])
+        other_port = trap_port - 1 if trap_port > 1 else trap_port + 1
+        trap_url = f"http://127.0.0.1:{trap_port}"
+
+        for bad_origin, expected_text in (
+            (None, "NOTES_BFF_ORIGIN"),
+            (f"http://user@127.0.0.1:{trap_port}", "configured BFF origin"),
+            (f"http://user:super-secret@127.0.0.1:{trap_port}", "configured BFF origin"),
+            (f"{trap_url}/path", "configured BFF origin"),
+            (f"{trap_url}?", "configured BFF origin"),
+            (f"{trap_url}#", "configured BFF origin"),
+            (f"http://localhost:{trap_port}", "configured BFF origin"),
+            (f"https://127.0.0.1:{trap_port}", "configured BFF origin"),
+            (f"http://127.0.0.1:{other_port}", "configured BFF origin"),
+            ("http://[super-secret]", "configured BFF origin"),
+            ("http://user:super-secret@[bad]", "configured BFF origin"),
+        ):
+            res = self._run_tui(
+                f"--endpoint={trap_url}",
+                "--bearer_token=super-secret-token",
+                bff_origin=bad_origin,
+            )
+            assert res.returncode == _USAGE_EXIT, f"origin={bad_origin!r} stderr={res.stderr!r}"
+            assert expected_text in res.stderr, f"origin={bad_origin!r} stderr={res.stderr!r}"
+            assert "super-secret" not in res.stderr
+
+        caught_message: str | None = None
+        try:
+            notes_connect.NoteServiceClient(
+                trap_url,
+                allowed_origin=f"http://127.0.0.1:{other_port}",
+                bearer_token="super-secret-token",
+            )
+        except ValueError as err:
+            caught_message = str(err)
+        assert caught_message is not None
+        assert "configured BFF origin" in caught_message
+        assert trap_hits == []
+
+    def test_connect_client_origin_validation_edge_cases(self) -> None:
+        scoped = notes_connect.NoteServiceClient(
+            "https://[FE80:0::1%Eth0]:8443",
+            allowed_origin="https://[fe80::1%Eth0]:8443",
+            bearer_token="tok",
+        )
+        assert scoped._endpoint == "https://[FE80:0::1%Eth0]:8443"
+
+        semicolon_prefix = notes_connect.NoteServiceClient(
+            "http://127.0.0.1:8080/api;v1",
+            allowed_origin="http://127.0.0.1:8080",
+        )
+        assert semicolon_prefix._endpoint == "http://127.0.0.1:8080/api;v1"
+
+        negative_cases = (
+            ("https://[fe80::1%eth0]:8443", "https://[fe80::1%Eth0]:8443", "configured BFF origin"),
+            ("http://127.0.0.1:8080?", "http://127.0.0.1:8080", "query string or fragment"),
+            ("http://127.0.0.1:8080#", "http://127.0.0.1:8080", "query string or fragment"),
+            ("http://127.0.0.1:8080", "http://127.0.0.1:8080?", "configured BFF origin"),
+            ("http://127.0.0.1:8080", "http://127.0.0.1:8080#", "configured BFF origin"),
+            ("http://user:super-secret@[bad]", "http://127.0.0.1:8080", "http:// or https:// URL"),
+            ("http://127.0.0.1:8080", "http://user:super-secret@[bad]", "configured BFF origin"),
+        )
+        for endpoint, origin, expected_text in negative_cases:
+            caught_message: str | None = None
+            try:
+                notes_connect.NoteServiceClient(endpoint, allowed_origin=origin, bearer_token="tok")
+            except ValueError as err:
+                caught_message = str(err)
+            assert caught_message is not None, f"expected ValueError for endpoint={endpoint!r} origin={origin!r}"
+            assert expected_text in caught_message, caught_message
+            assert "super-secret" not in caught_message
 
 
 if __name__ == "__main__":

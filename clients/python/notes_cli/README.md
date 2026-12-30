@@ -23,9 +23,9 @@ tools/bootstrap/bazel.sh run //clients/python/notes_cli -- --help
 Create a note as synthetic subject `ana`:
 
 ```sh
+NOTES_BFF_ORIGIN=http://127.0.0.1:8080 \
 tools/bootstrap/bazel.sh run //clients/python/notes_cli -- \
   create \
-  --endpoint=http://127.0.0.1:8080 \
   --subject=ana \
   --title="CLI note" \
   --body="Created from Python CLI."
@@ -34,9 +34,9 @@ tools/bootstrap/bazel.sh run //clients/python/notes_cli -- \
 Read a note by resource name (`notes/<id>`):
 
 ```sh
+NOTES_BFF_ORIGIN=http://127.0.0.1:8080 \
 tools/bootstrap/bazel.sh run //clients/python/notes_cli -- \
   get \
-  --endpoint=http://127.0.0.1:8080 \
   --subject=ana \
   --name=notes/<id>
 ```
@@ -44,17 +44,20 @@ tools/bootstrap/bazel.sh run //clients/python/notes_cli -- \
 Verify typed cross-subject refusal (`bob` reading `ana`'s note returns `not_found`, exit `1`):
 
 ```sh
+NOTES_BFF_ORIGIN=http://127.0.0.1:8080 \
 tools/bootstrap/bazel.sh run //clients/python/notes_cli -- \
   get \
-  --endpoint=http://127.0.0.1:8080 \
   --subject=bob \
   --name=notes/<id>
 ```
 
 ## Development Identity Boundary
 
-`--subject` emits `Authorization: Bearer test-identity.<subject>` and is restricted fail-closed to
-loopback endpoints (`127.0.0.1`, `localhost`, `::1`). Production BFF deployments refuse
+`NOTES_BFF_ORIGIN` binds the CLI to a single configured BFF origin: `--endpoint` defaults to
+`NOTES_BFF_ORIGIN` and any mismatched origin or missing/invalid configuration fails closed with exit
+code `2` before sending credentials or requests. `--subject` emits
+`Authorization: Bearer test-identity.<subject>` and is restricted fail-closed to loopback endpoints
+(`127.0.0.1`, `localhost`, `::1`). Production BFF deployments refuse
 `test-identity.*` tokens; use `--bearer_token` against authenticated endpoints (`https://` is
 required for non-loopback `--bearer_token` endpoints, and the generated Connect client refuses HTTP
 redirects so credentials never follow redirects across origins).

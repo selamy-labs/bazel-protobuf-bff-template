@@ -17,6 +17,9 @@ from pathlib import Path
 from bff_dev import BffDevInstance, free_port, required_env
 from bff_only import check_python_client_file, check_python_client_source
 
+_DEFAULT_ORIGIN = object()
+_USAGE_EXIT = 2
+
 
 class _SilentHTTPServer(http.server.ThreadingHTTPServer):
     allow_reuse_address = True
@@ -62,11 +65,23 @@ class NotesCliTest(unittest.TestCase):
         port = int(server.server_address[1])
         return server, f"http://127.0.0.1:{port}"
 
-    def _run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
+    def _run_cli(
+        self,
+        *args: str,
+        bff_origin: str | None | object = _DEFAULT_ORIGIN,
+    ) -> subprocess.CompletedProcess[str]:
+        env = os.environ.copy()
+        if bff_origin is _DEFAULT_ORIGIN:
+            env["NOTES_BFF_ORIGIN"] = self.server.endpoint
+        elif bff_origin is None:
+            env.pop("NOTES_BFF_ORIGIN", None)
+        else:
+            env["NOTES_BFF_ORIGIN"] = str(bff_origin)
         return subprocess.run(
             [self.cli_bin, *args],
             capture_output=True,
             text=True,
+            env=env,
             timeout=15,
             check=False,
         )
@@ -82,17 +97,19 @@ class NotesCliTest(unittest.TestCase):
 
     def test_invalid_invocations_fail_with_usage_code_2(self) -> None:
         cases = [
-            ((), "missing command"),
-            (("delete", f"--endpoint={self.server.endpoint}"), "unknown command"),
-            (("create",), "--endpoint is required"),
-            (("get", f"--endpoint={self.server.endpoint}", "--subject=ana"), "--name is required"),
+            ((), "missing command", _DEFAULT_ORIGIN),
+            (("delete", f"--endpoint={self.server.endpoint}"), "unknown command", _DEFAULT_ORIGIN),
+            (("create",), "NOTES_BFF_ORIGIN", None),
+            (("get", f"--endpoint={self.server.endpoint}", "--subject=ana"), "--name is required", _DEFAULT_ORIGIN),
             (
                 ("get", "--endpoint=https://example.invalid", "--subject=ana", "--name=notes/1"),
                 "loopback",
+                "https://example.invalid",
             ),
             (
                 ("get", "--endpoint=http://example.invalid", "--bearer_token=secret-tok", "--name=notes/1"),
                 "https://",
+                "http://example.invalid",
             ),
             (
                 (
@@ -103,15 +120,17 @@ class NotesCliTest(unittest.TestCase):
                     "--name=notes/1",
                 ),
                 "at most one",
+                _DEFAULT_ORIGIN,
             ),
             (
                 ("get", f"--endpoint={self.server.endpoint}", "--subject=ana", "--timeout_seconds=0", "--name=notes/1"),
                 "positive finite",
+                _DEFAULT_ORIGIN,
             ),
         ]
-        for args, expected_substring in cases:
+        for args, expected_substring, origin in cases:
             with self.subTest(args=args):
-                res = self._run_cli(*args)
+                res = self._run_cli(*args, bff_origin=origin)
                 self.assertEqual(res.returncode, 2, f"stdout={res.stdout!r} stderr={res.stderr!r}")
                 self.assertIn(expected_substring, res.stderr)
 
@@ -195,12 +214,14 @@ class NotesCliTest(unittest.TestCase):
         self.assertIn("[unauthenticated]", unauth.stderr)
 
         closed_port = free_port()
+        closed_origin = f"http://127.0.0.1:{closed_port}"
         unreachable = self._run_cli(
             "get",
-            f"--endpoint=http://127.0.0.1:{closed_port}",
+            f"--endpoint={closed_origin}",
             "--subject=ana",
             "--name=notes/missing",
             "--timeout_seconds=1.0",
+            bff_origin=closed_origin,
         )
         self.assertEqual(unreachable.returncode, 1)
         self.assertIn("[unavailable]", unreachable.stderr)
@@ -257,6 +278,7 @@ class NotesCliTest(unittest.TestCase):
                     auth_flag,
                     "--name=notes/1",
                     "--output=json",
+                    bff_origin=redirect_url,
                 )
                 self.assertEqual(res.returncode, 1, f"stdout={res.stdout!r} stderr={res.stderr!r}")
                 self.assertEqual(res.stdout, "")
@@ -299,7 +321,9 @@ class NotesCliTest(unittest.TestCase):
         response_plan.status = 200
         response_plan.content_type = "application/proto; charset=utf-8"
         response_plan.body = valid_get_note_wire
-        ok = self._run_cli("get", f"--endpoint={synth_url}", "--subject=ana", "--name=notes/1", "--output=json")
+        ok = self._run_cli(
+            "get", f"--endpoint={synth_url}", "--subject=ana", "--name=notes/1", "--output=json", bff_origin=synth_url
+        )
         self.assertEqual(ok.returncode, 0, ok.stderr)
         ok_doc = json.loads(ok.stdout)
         self.assertEqual(ok_doc["name"], "notes/1")
@@ -324,6 +348,7 @@ class NotesCliTest(unittest.TestCase):
                     "--subject=ana",
                     "--name=notes/1",
                     "--output=json",
+                    bff_origin=synth_url,
                 )
                 self.assertEqual(res.returncode, 1, f"stdout={res.stdout!r} stderr={res.stderr!r}")
                 self.assertEqual(res.stdout, "", "invalid RPC response must never render an empty Note")
@@ -448,6 +473,7 @@ class NotesCliTest(unittest.TestCase):
                     "--subject=ana",
                     "--name=notes/1",
                     "--output=json",
+                    bff_origin=synth_url,
                 )
                 self.assertEqual(res.returncode, 1, f"stdout={res.stdout!r} stderr={res.stderr!r}")
                 self.assertEqual(res.stdout, "", "HTTP error response must never emit stdout")
@@ -523,6 +549,7 @@ class NotesCliTest(unittest.TestCase):
             "--subject=ana",
             "--name=notes/1",
             "--output=json",
+            bff_origin=f"http://127.0.0.1:{port}",
         )
         self.assertEqual(res.returncode, 1, f"stdout={res.stdout!r} stderr={res.stderr!r}")
         self.assertEqual(res.stdout, "", "interrupted response read must never emit stdout")
@@ -582,6 +609,143 @@ class NotesCliTest(unittest.TestCase):
         assert check_python_client_source("import urllib.request\n")
         assert check_python_client_source("from http import client\n")
         assert check_python_client_source('URL = "https://thirdparty.example.invalid/api"\n')
+
+    def _start_trap_server(self) -> tuple[list[tuple[str, str | None]], str]:
+        hits: list[tuple[str, str | None]] = []
+
+        class _TrapHandler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                hits.append((self.path, self.headers.get("Authorization")))
+                self.send_response(200)
+                self.end_headers()
+
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+        _, url = self._start_http_server(_TrapHandler)
+        return hits, url
+
+    def test_missing_or_malformed_configured_origin_fails_before_network(self) -> None:
+        trap_hits, trap_url = self._start_trap_server()
+        trap_port = trap_url.rsplit(":", 1)[1]
+        for bad_origin, expected_text in (
+            (None, "NOTES_BFF_ORIGIN"),
+            ("", "NOTES_BFF_ORIGIN"),
+            (f"http://user@127.0.0.1:{trap_port}", "configured BFF origin"),
+            (f"http://user:super-secret@127.0.0.1:{trap_port}", "configured BFF origin"),
+            (f"{trap_url}/path", "configured BFF origin"),
+            (f"{trap_url}?", "configured BFF origin"),
+            (f"{trap_url}#", "configured BFF origin"),
+            (f"ftp://127.0.0.1:{trap_port}", "configured BFF origin"),
+            ("http://[super-secret]", "configured BFF origin"),
+            ("http://user:super-secret@[bad]", "configured BFF origin"),
+        ):
+            res = self._run_cli(
+                "get",
+                f"--endpoint={trap_url}",
+                "--bearer_token=super-secret-token",
+                "--name=notes/1",
+                bff_origin=bad_origin,
+            )
+            assert res.returncode == _USAGE_EXIT, f"origin={bad_origin!r} stderr={res.stderr!r}"
+            assert expected_text in res.stderr, f"origin={bad_origin!r} stderr={res.stderr!r}"
+            assert "super-secret" not in res.stderr
+        assert trap_hits == []
+
+    def test_mismatched_endpoint_rejected_before_sending_credentials(self) -> None:
+        trap_hits, trap_url = self._start_trap_server()
+        trap_port = trap_url.rsplit(":", 1)[1]
+        cases = (
+            (self.server.endpoint, trap_url, "--bearer_token=super-secret-token", "configured BFF origin"),
+            (self.server.endpoint, trap_url, "--subject=ana", "configured BFF origin"),
+            (
+                f"http://localhost:{trap_port}",
+                trap_url,
+                "--bearer_token=super-secret-token",
+                "configured BFF origin",
+            ),
+            (
+                f"https://127.0.0.1:{trap_port}",
+                trap_url,
+                "--bearer_token=super-secret-token",
+                "configured BFF origin",
+            ),
+            (
+                f"https://[fe80::1%Eth0]:{trap_port}",
+                f"https://[fe80::1%eth0]:{trap_port}",
+                "--bearer_token=super-secret-token",
+                "configured BFF origin",
+            ),
+            (
+                trap_url,
+                f"http://user:super-secret-pass@127.0.0.1:{trap_port}",
+                "--bearer_token=super-secret-token",
+                "userinfo",
+            ),
+            (trap_url, f"{trap_url}?", "--bearer_token=super-secret-token", "query string or fragment"),
+            (trap_url, f"{trap_url}#", "--bearer_token=super-secret-token", "query string or fragment"),
+            (trap_url, "http://[super-secret]", "--bearer_token=super-secret-token", "http:// or https:// URL"),
+            (
+                trap_url,
+                "http://user:super-secret@[bad]",
+                "--bearer_token=super-secret-token",
+                "http:// or https:// URL",
+            ),
+        )
+        for bff_origin, endpoint, auth_flag, expected_text in cases:
+            res = self._run_cli(
+                "get",
+                f"--endpoint={endpoint}",
+                auth_flag,
+                "--name=notes/1",
+                bff_origin=bff_origin,
+            )
+            assert res.returncode == _USAGE_EXIT, f"endpoint={endpoint!r} stderr={res.stderr!r}"
+            assert expected_text in res.stderr, f"endpoint={endpoint!r} stderr={res.stderr!r}"
+            assert "super-secret" not in res.stderr
+        assert trap_hits == []
+
+    def test_omitted_endpoint_and_same_origin_prefix_succeed(self) -> None:
+        created = self._run_cli("create", "--subject=ana", "--title=Default origin", "--output=json")
+        assert created.returncode == 0, created.stderr
+        note_name = json.loads(created.stdout)["name"]
+        fetched = self._run_cli("get", "--subject=ana", f"--name={note_name}", "--output=json")
+        assert fetched.returncode == 0, fetched.stderr
+        assert json.loads(fetched.stdout)["title"] == "Default origin"
+
+        seen_paths: list[str] = []
+        valid_get_note_wire = b"\x0a\x11\x0a\x07notes/1\x12\x02Ok\x1a\x02Hi"
+
+        class _PrefixHandler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length > 0:
+                    self.rfile.read(length)
+                seen_paths.append(self.path)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/proto")
+                self.send_header("Content-Length", str(len(valid_get_note_wire)))
+                self.end_headers()
+                self.wfile.write(valid_get_note_wire)
+
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+        _, prefix_origin = self._start_http_server(_PrefixHandler)
+        for prefix in ("/api/v1/", "/api;v1/"):
+            res = self._run_cli(
+                "get",
+                f"--endpoint={prefix_origin}{prefix}",
+                "--subject=ana",
+                "--name=notes/1",
+                "--output=json",
+                bff_origin=prefix_origin,
+            )
+            assert res.returncode == 0, res.stderr
+        assert seen_paths == [
+            "/api/v1/template.notes.v1.NoteService/GetNote",
+            "/api;v1/template.notes.v1.NoteService/GetNote",
+        ]
 
 
 if __name__ == "__main__":
