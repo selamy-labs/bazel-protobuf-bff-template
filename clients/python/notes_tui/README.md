@@ -19,9 +19,9 @@ tools/bootstrap/bazel.sh run //tools/dev
 Create a synthetic note with the noninteractive CLI (`#29`) to obtain a `notes/<id>` resource name:
 
 ```sh
+NOTES_BFF_ORIGIN=http://127.0.0.1:8080 \
 tools/bootstrap/bazel.sh run //clients/python/notes_cli -- \
   create \
-  --endpoint=http://127.0.0.1:8080 \
   --subject=ana \
   --title="TUI note" \
   --body="Read from Textual TUI."
@@ -30,8 +30,8 @@ tools/bootstrap/bazel.sh run //clients/python/notes_cli -- \
 Launch the interactive TUI against the same service endpoint:
 
 ```sh
+NOTES_BFF_ORIGIN=http://127.0.0.1:8080 \
 tools/bootstrap/bazel.sh run //clients/python/notes_tui -- \
-  --endpoint=http://127.0.0.1:8080 \
   --subject=ana \
   --name=notes/<id>
 ```
@@ -48,8 +48,11 @@ tools/bootstrap/bazel.sh run //clients/python/notes_tui -- \
 
 ## Development Identity Boundary
 
-`--subject` emits `Authorization: Bearer test-identity.<subject>` and is restricted fail-closed to
-loopback endpoints (`127.0.0.1`, `localhost`, `::1`). Production BFF deployments refuse
+`NOTES_BFF_ORIGIN` binds the TUI to a single configured BFF origin: `--endpoint` defaults to
+`NOTES_BFF_ORIGIN` and any mismatched origin or missing/invalid configuration fails closed with exit
+code `2` before entering terminal mode or sending credentials. `--subject` emits
+`Authorization: Bearer test-identity.<subject>` and is restricted fail-closed to loopback endpoints
+(`127.0.0.1`, `localhost`, `::1`). Production BFF deployments refuse
 `test-identity.*` tokens; use `--bearer_token` against `https://` endpoints. Invalid flag
 combinations fail fast with exit code `2` before entering full-screen terminal mode.
 

@@ -6,6 +6,7 @@ All domain validation, persistence, and subject isolation remain authoritative i
 from __future__ import annotations
 
 import json
+import os
 import sys
 from collections.abc import Sequence
 
@@ -13,10 +14,12 @@ from absl import app, flags
 from google.protobuf import json_format
 from template.notes.v1 import notes_connect, notes_pb2
 
+BFF_ORIGIN_ENV = "NOTES_BFF_ORIGIN"
+
 _ENDPOINT = flags.DEFINE_string(
     "endpoint",
     "",
-    "Base HTTP(S) URL of the Notes BFF service (for example http://127.0.0.1:8080).",
+    "Optional base HTTP(S) URL of the Notes BFF service (defaults to NOTES_BFF_ORIGIN and must match its origin).",
 )
 _SUBJECT = flags.DEFINE_string(
     "subject",
@@ -56,9 +59,20 @@ _OUTPUT = flags.DEFINE_enum(
 )
 
 
+def _resolve_endpoint(endpoint_flag: str) -> tuple[str, str]:
+    configured_origin = os.environ.get(BFF_ORIGIN_ENV, "").strip()
+    if not configured_origin:
+        raise ValueError(f"{BFF_ORIGIN_ENV} must be set to the configured BFF origin")
+    return (endpoint_flag.strip() or configured_origin, configured_origin)
+
+
 def _usage_error(message: str) -> int:
     print(f"notes-cli: usage error: {message}", file=sys.stderr)
-    print("usage: notes_cli <create|get> --endpoint=<url> [--subject=<id>|--bearer_token=<tok>]", file=sys.stderr)
+    print(
+        "usage: NOTES_BFF_ORIGIN=<origin> notes_cli <create|get> "
+        "[--endpoint=<url>] [--subject=<id>|--bearer_token=<tok>]",
+        file=sys.stderr,
+    )
     return 2
 
 
@@ -101,12 +115,11 @@ def execute(argv: Sequence[str]) -> int:
     command = argv[1]
     if command not in ("create", "get"):
         return _usage_error(f"unknown command {command!r}; expected `create` or `get`")
-    if not _ENDPOINT.value.strip():
-        return _usage_error("--endpoint is required")
-
     try:
+        endpoint, configured_origin = _resolve_endpoint(_ENDPOINT.value)
         client = notes_connect.NoteServiceClient(
-            _ENDPOINT.value,
+            endpoint,
+            allowed_origin=configured_origin,
             bearer_token=_BEARER_TOKEN.value or None,
             test_subject=_SUBJECT.value or None,
             timeout_seconds=_TIMEOUT_SECONDS.value,

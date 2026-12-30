@@ -271,9 +271,10 @@ async function stopAllHandles(handles) {
   }
 }
 
-function runCli(args) {
+function runCli(args, bffOrigin) {
   const result = spawnSync(path.resolve(required("NOTES_CLI_BIN")), args, {
     encoding: "utf8",
+    env: { ...process.env, NOTES_BFF_ORIGIN: bffOrigin },
     timeout: 15000,
   });
   if (result.error) {
@@ -331,14 +332,17 @@ test("CLI and web share Notes create/read-by-ID, restart persistence, and cross-
   let stack = await stackEnv.launch();
 
   // 1. CLI creates a note as ana; web opens it by ID.
-  const cliCreated = runCli([
-    "create",
-    `--endpoint=${stack.bff}`,
-    "--subject=ana",
-    "--title=From Python CLI",
-    "--body=Read by browser UI.",
-    "--output=json",
-  ]);
+  const cliCreated = runCli(
+    [
+      "create",
+      `--endpoint=${stack.bff}`,
+      "--subject=ana",
+      "--title=From Python CLI",
+      "--body=Read by browser UI.",
+      "--output=json",
+    ],
+    stack.bff,
+  );
   expect(cliCreated.status, cliCreated.stderr).toBe(0);
   const cliNote = JSON.parse(cliCreated.stdout);
   expect(cliNote.name).toMatch(/^notes\/[a-z0-9-]+$/);
@@ -351,13 +355,10 @@ test("CLI and web share Notes create/read-by-ID, restart persistence, and cross-
 
   // 2. Web creates a second note as ana; CLI reads it by ID.
   const webNoteName = await createNoteInWeb(page, "From Web UI", "Read by Python CLI.");
-  const cliReadWeb = runCli([
-    "get",
-    `--endpoint=${stack.bff}`,
-    "--subject=ana",
-    `--name=${webNoteName}`,
-    "--output=json",
-  ]);
+  const cliReadWeb = runCli(
+    ["get", `--endpoint=${stack.bff}`, "--subject=ana", `--name=${webNoteName}`, "--output=json"],
+    stack.bff,
+  );
   expect(cliReadWeb.status, cliReadWeb.stderr).toBe(0);
   const webNote = JSON.parse(cliReadWeb.stdout);
   expect(webNote.name).toBe(webNoteName);
@@ -368,13 +369,10 @@ test("CLI and web share Notes create/read-by-ID, restart persistence, and cross-
   await stack.stop();
   stack = await stackEnv.launch();
 
-  const cliAfterRestart = runCli([
-    "get",
-    `--endpoint=${stack.bff}`,
-    "--subject=ana",
-    `--name=${webNoteName}`,
-    "--output=json",
-  ]);
+  const cliAfterRestart = runCli(
+    ["get", `--endpoint=${stack.bff}`, "--subject=ana", `--name=${webNoteName}`, "--output=json"],
+    stack.bff,
+  );
   expect(cliAfterRestart.status, cliAfterRestart.stderr).toBe(0);
   expect(JSON.parse(cliAfterRestart.stdout).title).toBe("From Web UI");
 
@@ -384,13 +382,10 @@ test("CLI and web share Notes create/read-by-ID, restart persistence, and cross-
   await expect(page.getByRole("heading", { name: "From Python CLI" })).toBeVisible();
 
   // 4. Typed cross-subject refusal: bob cannot read ana's notes in CLI or web.
-  const cliDenied = runCli([
-    "get",
-    `--endpoint=${stack.bff}`,
-    "--subject=bob",
-    `--name=${cliNote.name}`,
-    "--output=json",
-  ]);
+  const cliDenied = runCli(
+    ["get", `--endpoint=${stack.bff}`, "--subject=bob", `--name=${cliNote.name}`, "--output=json"],
+    stack.bff,
+  );
   expect(cliDenied.status).toBe(1);
   expect(JSON.parse(cliDenied.stderr).error.code).toBe("not_found");
 

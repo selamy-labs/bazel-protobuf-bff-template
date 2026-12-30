@@ -140,13 +140,11 @@ async function probeListNotesOwnerGrpc(ownerUrl, subject) {
 }
 
 function cliGetNote(cliBin, bffUrl, subject, noteName) {
-  return runNotesCli(cliBin, [
-    "get",
-    `--endpoint=${bffUrl}`,
-    `--subject=${subject}`,
-    `--name=${noteName}`,
-    "--output=json",
-  ]);
+  return runNotesCli(
+    cliBin,
+    ["get", `--endpoint=${bffUrl}`, `--subject=${subject}`, `--name=${noteName}`, "--output=json"],
+    bffUrl,
+  );
 }
 
 async function verifyOwnerRoundTrips(page, cliBin, bffUrl, workDir) {
@@ -173,14 +171,18 @@ async function verifyOwnerRoundTrips(page, cliBin, bffUrl, workDir) {
   expect(liveCliGet.status).toBe(0);
   expect(JSON.parse(liveCliGet.stdout).body).toBe(LIVE_BROWSER_NOTE.body);
 
-  const cliCreated = runNotesCli(cliBin, [
-    "create",
-    `--endpoint=${bffUrl}`,
-    `--subject=${OWNER_SUBJECT}`,
-    `--title=${LIVE_CLI_NOTE.title}`,
-    `--body=${LIVE_CLI_NOTE.body}`,
-    "--output=json",
-  ]);
+  const cliCreated = runNotesCli(
+    cliBin,
+    [
+      "create",
+      `--endpoint=${bffUrl}`,
+      `--subject=${OWNER_SUBJECT}`,
+      `--title=${LIVE_CLI_NOTE.title}`,
+      `--body=${LIVE_CLI_NOTE.body}`,
+      "--output=json",
+    ],
+    bffUrl,
+  );
   expect(cliCreated.status).toBe(0);
   const liveCliName = JSON.parse(cliCreated.stdout).name;
   expect(await openNoteInBrowser(page, OWNER_SUBJECT, liveCliName)).toBe(200);

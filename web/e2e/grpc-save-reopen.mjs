@@ -159,9 +159,14 @@ export async function startGrpcBffDev({ binary, allowedOrigin, grpcEndpoint, grp
   };
 }
 
-export function runNotesCli(binary, args) {
+export function runNotesCli(binary, args, bffOrigin) {
+  const env = { ...process.env };
+  if (bffOrigin !== undefined) {
+    env.NOTES_BFF_ORIGIN = bffOrigin;
+  }
   const result = spawnSync(path.resolve(binary), args, {
     encoding: "utf8",
+    env,
     timeout: 15000,
   });
   if (result.error) {
@@ -222,13 +227,11 @@ async function openBrowserNote(page, noteName) {
 }
 
 function verifyCliReadsNote(cliBin, bffUrl, subject, noteName, wantTitle, wantBody) {
-  const res = runNotesCli(cliBin, [
-    "get",
-    `--endpoint=${bffUrl}`,
-    `--subject=${subject}`,
-    `--name=${noteName}`,
-    "--output=json",
-  ]);
+  const res = runNotesCli(
+    cliBin,
+    ["get", `--endpoint=${bffUrl}`, `--subject=${subject}`, `--name=${noteName}`, "--output=json"],
+    bffUrl,
+  );
   expect(res.status, res.stderr).toBe(0);
   const parsed = JSON.parse(res.stdout);
   expect(parsed.name).toBe(noteName);
@@ -238,34 +241,34 @@ function verifyCliReadsNote(cliBin, bffUrl, subject, noteName, wantTitle, wantBo
 }
 
 function verifyCliUnavailable(cliBin, bffUrl, subject, noteName) {
-  const textRes = runNotesCli(cliBin, [
-    "get",
-    `--endpoint=${bffUrl}`,
-    `--subject=${subject}`,
-    `--name=${noteName}`,
-    "--output=text",
-  ]);
+  const textRes = runNotesCli(
+    cliBin,
+    ["get", `--endpoint=${bffUrl}`, `--subject=${subject}`, `--name=${noteName}`, "--output=text"],
+    bffUrl,
+  );
   expect(textRes.status).toBe(1);
   expect(textRes.stderr).toContain("[unavailable]");
 
-  const jsonRes = runNotesCli(cliBin, [
-    "get",
-    `--endpoint=${bffUrl}`,
-    `--subject=${subject}`,
-    `--name=${noteName}`,
-    "--output=json",
-  ]);
+  const jsonRes = runNotesCli(
+    cliBin,
+    ["get", `--endpoint=${bffUrl}`, `--subject=${subject}`, `--name=${noteName}`, "--output=json"],
+    bffUrl,
+  );
   expect(jsonRes.status).toBe(1);
   expect(JSON.parse(jsonRes.stderr).error.code).toBe("unavailable");
   return { textRes, jsonRes };
 }
 
-function verifyCliDirectOwnerRefused(cliBin, ownerEndpoint, noteName) {
+function verifyCliDirectOwnerRefused(cliBin, bffUrl, ownerEndpoint, noteName) {
   for (const args of [
     ["create", `--endpoint=${ownerEndpoint}`, "--subject=ana", "--title=Direct", "--output=json"],
     ["get", `--endpoint=${ownerEndpoint}`, "--subject=ana", `--name=${noteName}`, "--output=json"],
   ]) {
-    const res = runNotesCli(cliBin, args);
+    const blockedByBinding = runNotesCli(cliBin, args, bffUrl);
+    expect(blockedByBinding.status).toBe(2);
+    expect(blockedByBinding.stderr).toContain("configured BFF origin");
+
+    const res = runNotesCli(cliBin, args, ownerEndpoint);
     expect(res.status).toBe(1);
     expect(["permission_denied", "unauthenticated"]).toContain(JSON.parse(res.stderr).error.code);
   }
@@ -432,7 +435,7 @@ export async function runStory63SaveReopenFlow({
 
     const ownerSummary = await owner.fetchRequests();
     assertOwnerGrpcSummary(ownerSummary, noteName);
-    verifyCliDirectOwnerRefused(notesCliBin, owner.endpoint, noteName);
+    verifyCliDirectOwnerRefused(notesCliBin, bff.bffUrl, owner.endpoint, noteName);
     const afterRefusal = await owner.fetchRequests();
     expect(afterRefusal.requests.slice(-2).map((entry) => entry.status)).toEqual([
       "permission_denied",
