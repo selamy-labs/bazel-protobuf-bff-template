@@ -32,7 +32,7 @@ run "the_origin_port_and_bounds_come_from_the_funnel" {
     error_message = "the container port is the funnel's"
   }
   assert {
-    condition     = one([for e in google_cloud_run_v2_service.bff.template[0].containers[0].env : e.value if e.name == "BFF_ALLOWED_ORIGIN"]) == "https://example-owner.github.example.invalid"
+    condition     = one([for e in google_cloud_run_v2_service.bff.template[0].containers[0].env : e.value if e.name == "BFF_ALLOWED_ORIGIN"]) == "https://bff.example.invalid"
     error_message = "the allowed origin is the funnel's exact origin"
   }
   assert {
@@ -136,7 +136,7 @@ run "the_browser_may_call_and_the_application_verifies" {
     error_message = "the planned container image must match the exact release image"
   }
   assert {
-    condition     = output.serving.image == "example-region1-docker.example.invalid/example-bff-hosted-000000/bff@sha256:0000000000000000000000000000000000000000000000000000000000000000" && output.serving.port == 8080 && output.serving.allowed_origin == "https://example-owner.github.example.invalid" && output.serving.max_instances == 2 && output.serving.revision == "0000000000000000000000000000000000000000"
+    condition     = output.serving.image == "example-region1-docker.example.invalid/example-bff-hosted-000000/bff@sha256:0000000000000000000000000000000000000000000000000000000000000000" && output.serving.port == 8080 && output.serving.allowed_origin == "https://bff.example.invalid" && output.serving.max_instances == 2 && output.serving.revision == "0000000000000000000000000000000000000000"
     error_message = "the serving output contract must match the funnel inputs"
   }
 }
@@ -169,7 +169,7 @@ run "the_serving_output_is_invariant_when_budget_alert_changes" {
   }
 
   assert {
-    condition     = output.serving.image == "example-region1-docker.example.invalid/example-bff-hosted-000000/bff@sha256:0000000000000000000000000000000000000000000000000000000000000000" && output.serving.port == 8080 && output.serving.allowed_origin == "https://example-owner.github.example.invalid" && output.serving.max_instances == 2 && output.serving.revision == "0000000000000000000000000000000000000000"
+    condition     = output.serving.image == "example-region1-docker.example.invalid/example-bff-hosted-000000/bff@sha256:0000000000000000000000000000000000000000000000000000000000000000" && output.serving.port == 8080 && output.serving.allowed_origin == "https://bff.example.invalid" && output.serving.max_instances == 2 && output.serving.revision == "0000000000000000000000000000000000000000"
     error_message = "the serving output must remain invariant when budget alert amount changes"
   }
   assert {

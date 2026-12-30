@@ -23,7 +23,7 @@
   },
   "runtime": {
     "port": 8080,
-    "allowed_origin": "https://example-owner.github.example.invalid",
+    "allowed_origin": "https://bff.example.invalid",
     "verifier": {
       "issuer": "https://issuer.example.invalid/",
       "audience": "bff-hosted-example",
@@ -40,8 +40,8 @@
     }
   },
   "frontend": {
-    "host": "github-pages",
-    "base_path": "/bazel-protobuf-bff-template/",
+    "host": "same-origin",
+    "base_path": "/",
     "rpc_base_url": "https://bff.example.invalid"
   },
   "bounds": {

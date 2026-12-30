@@ -37,15 +37,21 @@ stop() { # stop: SIGTERM to the launcher, then both ports must close
   echo "FAIL a child survived SIGTERM" >&2
   exit 1
 }
-rpc() { # rpc <subject> <method> <json>: a Connect call as the test identity
-  curl -s --max-time 2 -H 'Content-Type: application/json' -H "Authorization: Bearer test-identity.$1" -H "Origin: $web" \
-    -d "$3" "$bff/template.notes.v1.NoteService/$2"
+rpc_to() { # rpc_to <endpoint> <subject> <method> <json>: a Connect call as the test identity
+  curl -s --max-time 2 -H 'Content-Type: application/json' -H "Authorization: Bearer test-identity.$2" -H "Origin: $web" \
+    -H 'Connect-Protocol-Version: 1' -d "$4" "$1/template.notes.v1.NoteService/$3"
 }
+rpc() { rpc_to "$bff" "$1" "$2" "$3"; }
 
 start "$work/out" "$@"
-grep -qF "\"bffUrl\":\"$bff\"" "$work/config" || { echo "FAIL config: $(cat "$work/config")" >&2; exit 1; }
+grep -qF '"bffUrl":""' "$work/config" || { echo "FAIL config: $(cat "$work/config")" >&2; exit 1; }
+web_headers="$(curl -sf -D - -o /dev/null "$web/")"
+grep -qi "content-security-policy:.*connect-src 'self'" <<<"$web_headers" || { echo "FAIL CSP: $web_headers" >&2; exit 1; }
+if grep -qiF "$bff" <<<"$web_headers"; then echo "FAIL CSP leaked bff origin: $web_headers" >&2; exit 1; fi
 curl -sf "$web/" | grep -q 'id="root"' || { echo "FAIL the page was not served" >&2; exit 1; }
 curl -sf "$web/main.js" -o /dev/null || { echo "FAIL the bundle was not served" >&2; exit 1; }
+proxied="$(rpc_to "$web" ana CreateNote '{"note":{"title":"proxied","body":"via dev proxy"}}')"
+grep -q '"body":"via dev proxy"' <<<"$proxied" || { echo "FAIL proxied RPC: $proxied" >&2; exit 1; }
 headers="$(curl -s -D - -o /dev/null -X OPTIONS -H "Origin: $web" -H 'Access-Control-Request-Method: POST' \
   "$bff/template.notes.v1.NoteService/GetNote")"
 grep -qi "access-control-allow-origin: $web" <<<"$headers" || { echo "FAIL CORS: $headers" >&2; exit 1; }

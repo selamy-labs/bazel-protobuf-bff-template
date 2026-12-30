@@ -2,14 +2,11 @@
 // example's base path, the production server with its verifier pointed at a local issuer, and the page signing in
 // through the issuer's own page. What is proven here is the protocol between the page, the issuer and the server;
 // the live site against a real issuer is T017's.
-import { readFileSync } from "node:fs";
-
 import { test as base, expect } from "@playwright/test";
 
 import { startProductionStack } from "./stack.mjs";
 
-const { frontend } = JSON.parse(readFileSync(process.env.EXAMPLE_INPUTS, "utf8"));
-const basePath = frontend.base_path;
+const basePath = "/bazel-protobuf-bff-template/";
 const refused = "Authentication is required.";
 
 const test = base.extend({
@@ -226,21 +223,30 @@ test("cross-origin sign-in uses only BFF Connect RPCs and blocks direct issuer f
     if (r.resourceType() === "fetch" || r.resourceType() === "xhr") fetches.push(r.url());
   });
   const doc = await page.goto(stack.origin + basePath);
-  expect(doc?.headers()["content-security-policy"] ?? "").toContain(
-    `connect-src 'self' ${stack.bffUrl}`,
-  );
+  const csp = doc?.headers()["content-security-policy"] ?? "";
+  expect(csp).toContain("connect-src 'self'");
+  expect(csp).not.toContain(stack.bffUrl);
   await signIn(page, stack, "ana");
-  expect(fetches.filter((u) => u.startsWith(stack.issuer.origin))).toEqual([]);
-  expect(fetches).toContain(`${stack.bffUrl}/template.auth.v1.SignInService/GetSignInDiscovery`);
-  expect(fetches).toContain(`${stack.bffUrl}/template.auth.v1.SignInService/ExchangeSignInCode`);
-  expect(
-    await page.evaluate(
-      (u) =>
-        fetch(u).then(
-          () => false,
-          () => true,
-        ),
-      `${stack.issuer.origin}/.well-known/openid-configuration`,
-    ),
-  ).toBe(true);
+  expect(fetches.filter((u) => new URL(u).origin !== stack.origin)).toEqual([]);
+  expect(fetches).toContain(
+    `${stack.origin}${basePath}template.auth.v1.SignInService/GetSignInDiscovery`,
+  );
+  expect(fetches).toContain(
+    `${stack.origin}${basePath}template.auth.v1.SignInService/ExchangeSignInCode`,
+  );
+  for (const blockedUrl of [
+    `${stack.issuer.origin}/.well-known/openid-configuration`,
+    `${stack.bffUrl}/template.notes.v1.NoteService/GetNote`,
+  ]) {
+    expect(
+      await page.evaluate(
+        (u) =>
+          fetch(u).then(
+            () => false,
+            () => true,
+          ),
+        blockedUrl,
+      ),
+    ).toBe(true);
+  }
 });

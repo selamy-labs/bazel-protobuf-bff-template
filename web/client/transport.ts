@@ -20,6 +20,40 @@ export type ClientOptions = {
   deadlineMs: number;
 };
 
+function pageOrigin(): string | undefined {
+  const location = (globalThis as { location?: { origin?: string } }).location;
+  return typeof location?.origin === "string" ? location.origin : undefined;
+}
+
+function requireSameOrigin(baseUrl: string): string {
+  const origin = pageOrigin();
+  if (origin === undefined) {
+    return baseUrl;
+  }
+  const allowed = origin === "null" ? "null" : new URL(origin).origin;
+  if (allowed === "null") {
+    throw new Error("RPC base URL must stay on page origin null");
+  }
+  const resolved = new URL(baseUrl === "" ? "/" : baseUrl, allowed);
+  if (resolved.origin !== allowed || resolved.username !== "" || resolved.password !== "") {
+    throw new Error(`RPC base URL must stay on page origin ${allowed}`);
+  }
+  return baseUrl;
+}
+
+function sameOriginTransport(
+  baseUrl: string,
+  options: ClientOptions,
+  interceptors: Interceptor[] = [],
+) {
+  return createConnectTransport({
+    baseUrl: requireSameOrigin(baseUrl),
+    interceptors,
+    defaultTimeoutMs: options.deadlineMs,
+    fetch: (input, init) => fetch(input, { ...init, credentials: "omit" }),
+  });
+}
+
 /** The generated client over the Connect protocol, with JSON for debuggability. */
 export function createNotesClient(
   baseUrl: string,
@@ -33,23 +67,10 @@ export function createNotesClient(
     }
     return next(request);
   };
-  return createClient(
-    NoteService,
-    createConnectTransport({
-      baseUrl,
-      interceptors: [authorize],
-      defaultTimeoutMs: options.deadlineMs,
-    }),
-  );
+  return createClient(NoteService, sameOriginTransport(baseUrl, options, [authorize]));
 }
 
 /** The generated sign-in client over the Connect protocol; never sends bearer credentials. */
 export function createSignInClient(baseUrl: string, options: ClientOptions): SignInClient {
-  return createClient(
-    SignInService,
-    createConnectTransport({
-      baseUrl,
-      defaultTimeoutMs: options.deadlineMs,
-    }),
-  );
+  return createClient(SignInService, sameOriginTransport(baseUrl, options));
 }

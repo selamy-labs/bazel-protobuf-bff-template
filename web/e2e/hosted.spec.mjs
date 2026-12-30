@@ -2,16 +2,13 @@
 // with the backend on another origin, as a Pages project site and a Cloud Run service would be. The identity
 // here is the development one; the same shape with the sign-in and the production server is signin.spec.mjs, and
 // the hosted journey itself is T017's.
-import { readFileSync } from "node:fs";
-
 import { test as base, expect } from "@playwright/test";
 
 import { serve } from "../serve/serve.mjs";
 import { startStack } from "./stack.mjs";
 
-// The base path the hosted example declares; the page must work under it with no root-absolute request.
-const { frontend } = JSON.parse(readFileSync(process.env.EXAMPLE_INPUTS, "utf8"));
-const basePath = frontend.base_path;
+// Mounted under a non-root subpath to exercise relative asset/config resolution (spec 012 FR-019, T014).
+const basePath = "/bazel-protobuf-bff-template/";
 
 const test = base.extend({
   stack: [
@@ -59,6 +56,10 @@ test("the preflight passes for the page's origin and the call reaches the backen
 }) => {
   // The browser's own preflight is not visible to the page, but a cross-origin POST with the client's headers
   // succeeds only if it passed; the preflight contract itself is checked with an explicit request.
+  const doc = await notes.request.get(stack.origin + basePath);
+  const csp = doc.headers()["content-security-policy"] ?? "";
+  expect(csp).toContain("connect-src 'self'");
+  expect(csp).not.toContain(stack.bffUrl);
   await identify(notes, "ana");
   const [call] = await Promise.all([
     notes.waitForResponse(
@@ -67,8 +68,8 @@ test("the preflight passes for the page's origin and the call reaches the backen
     createNote(notes, "across origins", "from the base path"),
   ]);
   expect(call.status()).toBe(200);
-  expect(new URL(call.url()).origin).toBe(stack.bffUrl);
-  expect((await call.allHeaders())["access-control-allow-origin"]).toBe(stack.origin);
+  expect(new URL(call.url()).origin).toBe(stack.origin);
+  expect(new URL(call.url()).pathname).toBe(`${basePath}template.notes.v1.NoteService/CreateNote`);
   await expect(notes.getByTestId("note-body")).toHaveText("from the base path");
   const preflight = await notes.request.fetch(
     `${stack.bffUrl}/template.notes.v1.NoteService/CreateNote`,
@@ -97,11 +98,49 @@ test("the preflight passes for the page's origin and the call reaches the backen
 
 test("a foreign origin under the same base path is blocked", async ({ page, stack }) => {
   const other = await serve(process.env.WEB_DIST, 0, basePath);
-  other.setBffUrl(stack.bffUrl);
-  await page.goto(other.origin + basePath);
-  await createNote(page, "a");
-  await expect(page.getByTestId("failure")).toHaveText("The service is unavailable. Try again.");
-  await other.close();
+  try {
+    const bffRequests = [];
+    page.on("request", (request) => {
+      if (request.url().startsWith(stack.bffUrl)) {
+        bffRequests.push(request.url());
+      }
+    });
+    const doc = await page.goto(other.origin + basePath);
+    const csp = doc?.headers()["content-security-policy"] ?? "";
+    expect(csp).toContain("connect-src 'self'");
+    expect(csp).not.toContain(stack.bffUrl);
+
+    const directBlocked = await page.evaluate(async (url) => {
+      let directive = null;
+      document.addEventListener("securitypolicyviolation", (event) => {
+        directive = event.violatedDirective;
+      });
+      const failed = await fetch(url, { method: "POST" }).then(
+        () => false,
+        () => true,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      return { failed, directive };
+    }, `${stack.bffUrl}/template.notes.v1.NoteService/CreateNote`);
+    expect(directBlocked.failed).toBe(true);
+    expect(directBlocked.directive).toContain("connect-src");
+
+    const pageErrors = [];
+    page.on("pageerror", (error) => pageErrors.push(error.message));
+    await page.route(`**${basePath}config.json`, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ bffUrl: stack.bffUrl }),
+      }),
+    );
+    await page.goto(other.origin + basePath);
+    await expect.poll(() => pageErrors.length).toBeGreaterThan(0);
+    expect(pageErrors.join("\n")).toContain("RPC base URL must stay on page origin");
+    expect(bffRequests).toEqual([]);
+  } finally {
+    await other.close();
+  }
 });
 
 test("errors and status are announced", async ({ notes }) => {

@@ -121,6 +121,20 @@ const rawFetchBanRule = {
   ],
 };
 
+// web/client/transport.ts may only wrap fetch() inside createConnectTransport({ fetch }) to force credentials: "omit".
+const transportFetchBanRule = {
+  "no-restricted-syntax": [
+    "error",
+    ...bffOnlyClientRules["no-restricted-syntax"].slice(1),
+    {
+      selector:
+        "CallExpression[callee.name='fetch']:not(CallExpression[callee.name='createConnectTransport'][arguments.length=1] > ObjectExpression.arguments > Property[computed=false][key.name='fetch'] > ArrowFunctionExpression[async=false][params.length=2][params.0.type='Identifier'][params.0.name='input'][params.1.type='Identifier'][params.1.name='init'] > CallExpression[callee.name='fetch'][arguments.length=2][arguments.0.type='Identifier'][arguments.0.name='input'][arguments.1.type='ObjectExpression'][arguments.1.properties.length=2][arguments.1.properties.0.type='SpreadElement'][arguments.1.properties.0.argument.type='Identifier'][arguments.1.properties.0.argument.name='init'][arguments.1.properties.1.type='Property'][arguments.1.properties.1.computed=false][arguments.1.properties.1.key.name='credentials'][arguments.1.properties.1.value.type='Literal'][arguments.1.properties.1.value.value='omit'])",
+      message:
+        "Raw fetch() is forbidden in client code; call the BFF through a generated Connect client.",
+    },
+  ],
+};
+
 export default tseslint.config(
   {
     linterOptions: {
@@ -137,7 +151,11 @@ export default tseslint.config(
   },
   {
     files: ["**/web/client/**/*.ts", "**/web/app/**/*.{ts,tsx}"],
-    ignores: ["**/*.test.ts"],
+    ignores: ["**/*.test.ts", "**/web/client/transport.ts"],
     rules: rawFetchBanRule,
+  },
+  {
+    files: ["**/web/client/transport.ts"],
+    rules: transportFetchBanRule,
   },
 );

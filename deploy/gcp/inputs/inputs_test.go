@@ -66,7 +66,7 @@ func TestTheSyntheticExampleValidates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if in.Contract.ProjectID != "example-bff-hosted-000000" || in.Frontend.BasePath != "/bazel-protobuf-bff-template/" {
+	if in.Contract.ProjectID != "example-bff-hosted-000000" || in.Frontend.Host != "same-origin" || in.Frontend.BasePath != "/" {
 		t.Errorf("%+v", in)
 	}
 	for _, value := range []string{in.Contract.ProjectID, in.Contract.RuntimeIdentity, in.Project.OwnerGroup, in.Runtime.Verifier.Issuer, in.Runtime.Telemetry.Endpoint, in.Frontend.RPCBaseURL} {
@@ -117,12 +117,12 @@ func TestEveryRefusalNamesTheField(t *testing.T) {
 		"same identities":           {`"build_identity": "bff-build@example.invalid"`, `"build_identity": "bff-runtime@example.invalid"`, "runtime must hold no build"},
 		"region differs":            {"\"region\": \"example-region1\",\n  \"image\"", "\"region\": \"example-region2\",\n  \"image\"", "region"},
 		"digest not sha256":         {`"digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"`, `"digest": "latest"`, "image.digest"},
-		"origin with a path":        {`"allowed_origin": "https://example-owner.github.example.invalid"`, `"allowed_origin": "https://example-owner.github.example.invalid/app"`, "runtime.allowed_origin"},
-		"wildcard origin":           {`"allowed_origin": "https://example-owner.github.example.invalid"`, `"allowed_origin": "https://*.example.invalid"`, "runtime.allowed_origin"},
+		"origin with a path":        {`"allowed_origin": "https://bff.example.invalid"`, `"allowed_origin": "https://bff.example.invalid/app"`, "runtime.allowed_origin"},
+		"wildcard origin":           {`"allowed_origin": "https://bff.example.invalid"`, `"allowed_origin": "https://*.example.invalid"`, "runtime.allowed_origin"},
 		"http issuer":               {`"issuer": "https://issuer.example.invalid/"`, `"issuer": "http://issuer.example.invalid/"`, "runtime.verifier.issuer"},
 		"unknown persistence":       {`"kind": "managed-store"`, `"kind": "one-instance"`, "runtime.persistence.kind"},
-		"base path without slash":   {`"base_path": "/bazel-protobuf-bff-template/"`, `"base_path": "bazel-protobuf-bff-template"`, "frontend.base_path"},
-		"rpc url equals the page":   {`"rpc_base_url": "https://bff.example.invalid"`, `"rpc_base_url": "https://example-owner.github.example.invalid"`, "different hosts"},
+		"base path without slash":   {`"base_path": "/"`, `"base_path": "bazel-protobuf-bff-template"`, "frontend.base_path"},
+		"rpc url differs from page": {`"rpc_base_url": "https://bff.example.invalid"`, `"rpc_base_url": "https://other.example.invalid"`, "frontend.rpc_base_url"},
 		"too many instances":        {`"max_instances": 2`, `"max_instances": 50`, "bounds.max_instances"},
 		"budget zero":               {`"budget_alert_amount": 10`, `"budget_alert_amount": 0`, "bounds.budget_alert_amount"},
 		"serving an unknown digest": {`"serving_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"`, `"serving_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"`, "neither the image digest nor the previous"},
@@ -142,7 +142,8 @@ func TestEveryRefusalNamesTheField(t *testing.T) {
 		"bad jwks url":              {`"jwks_url": "https://issuer.example.invalid/.well-known/jwks.json"`, `"jwks_url": "ftp://issuer.example.invalid/jwks"`, "runtime.verifier.jwks_url"},
 		"empty audience":            {`"audience": "bff-hosted-example"`, `"audience": ""`, "runtime.verifier.audience"},
 		"short statement":           {`"statement": "a note survives a revision change and a restart; it is read by its owner only"`, `"statement": "it persists"`, "runtime.persistence.statement"},
-		"unknown host":              {`"host": "github-pages"`, `"host": "pages"`, "frontend.host"},
+		"github-pages refused":      {`"host": "same-origin"`, `"host": "github-pages"`, "frontend.host"},
+		"unknown host":              {`"host": "same-origin"`, `"host": "pages"`, "frontend.host"},
 		"rpc url with a path":       {`"rpc_base_url": "https://bff.example.invalid"`, `"rpc_base_url": "https://bff.example.invalid/api"`, "frontend.rpc_base_url"},
 		"concurrency too high":      {`"concurrency": 20`, `"concurrency": 500`, "bounds.concurrency"},
 		"timeout too long":          {`"request_timeout_seconds": 30`, `"request_timeout_seconds": 900`, "bounds.request_timeout_seconds"},
@@ -169,7 +170,7 @@ func TestEveryRefusalNamesTheField(t *testing.T) {
 		"telemetry decimal form":    {`"endpoint": "https://otel.example.invalid"`, `"endpoint": "https://2130706433:4318"`, "runtime.telemetry.endpoint"},
 		"telemetry hex form":        {`"endpoint": "https://otel.example.invalid"`, `"endpoint": "https://0x7f.0.0.1:4318"`, "runtime.telemetry.endpoint"},
 		"telemetry only a dot":      {`"endpoint": "https://otel.example.invalid"`, `"endpoint": "https://.:4318"`, "runtime.telemetry.endpoint"},
-		"page on loopback":          {`"allowed_origin": "https://example-owner.github.example.invalid"`, `"allowed_origin": "https://localhost:3000"`, "runtime.allowed_origin"},
+		"page on loopback":          {`"allowed_origin": "https://bff.example.invalid"`, `"allowed_origin": "https://localhost:3000"`, "runtime.allowed_origin"},
 		"rpc url on loopback":       {`"rpc_base_url": "https://bff.example.invalid"`, `"rpc_base_url": "https://127.0.0.1:8080"`, "frontend.rpc_base_url"},
 	}
 	for name, c := range cases {
@@ -180,6 +181,9 @@ func TestEveryRefusalNamesTheField(t *testing.T) {
 		_, err := Load(write(t, text))
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: got %v, want a refusal naming %q", name, err, c.want)
+		}
+		if name == "github-pages refused" && (err == nil || !strings.Contains(err.Error(), "same-origin")) {
+			t.Errorf("%s: got %v, want guidance naming same-origin", name, err)
 		}
 	}
 }
@@ -253,14 +257,15 @@ func TestAnOriginThatIsNotHostedIsRefusedForThatReason(t *testing.T) {
 		"https://%EF%BD%8Cocalhost:4318":                                      notASCII,
 	}
 	fields := map[string]string{
-		"runtime.telemetry.endpoint": `"https://otel.example.invalid"`,
-		"runtime.allowed_origin":     `"https://example-owner.github.example.invalid"`,
-		"frontend.rpc_base_url":      `"https://bff.example.invalid"`,
+		"runtime.telemetry.endpoint": `"endpoint": "https://otel.example.invalid"`,
+		"runtime.allowed_origin":     `"allowed_origin": "https://bff.example.invalid"`,
+		"frontend.rpc_base_url":      `"rpc_base_url": "https://bff.example.invalid"`,
 	}
 	base := example(t)
 	for field, value := range fields {
+		key, _, _ := strings.Cut(value, ": ")
 		for origin, reason := range origins {
-			text := strings.Replace(base, value, strconv.Quote(origin), 1)
+			text := strings.Replace(base, value, key+": "+strconv.Quote(origin), 1)
 			if text == base {
 				t.Fatalf("%s: the mutation changed nothing", field)
 			}

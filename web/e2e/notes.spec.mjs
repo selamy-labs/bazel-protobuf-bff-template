@@ -251,11 +251,47 @@ test("a second submit does not create a second note", async ({ notes }) => {
 
 test("the browser blocks a disallowed origin", async ({ page, stack }) => {
   const other = await serve(process.env.WEB_DIST, 0, "/");
-  other.setBffUrl(stack.bffUrl);
-  await page.goto(other.origin);
-  await createNote(page, "a");
-  await expect(page.getByTestId("failure")).toHaveText("The service is unavailable. Try again.");
-  await other.close();
+  try {
+    const bffRequests = [];
+    page.on("request", (request) => {
+      if (request.url().startsWith(stack.bffUrl)) {
+        bffRequests.push(request.url());
+      }
+    });
+    const doc = await page.goto(other.origin);
+    expect(doc?.headers()["content-security-policy"] ?? "").toContain("connect-src 'self'");
+
+    const directBlocked = await page.evaluate(async (url) => {
+      let directive = null;
+      document.addEventListener("securitypolicyviolation", (event) => {
+        directive = event.violatedDirective;
+      });
+      const errorName = await fetch(url, { method: "POST" }).then(
+        () => null,
+        (reason) => reason.name,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      return { errorName, directive };
+    }, `${stack.bffUrl}/template.notes.v1.NoteService/CreateNote`);
+    expect(directBlocked.errorName).toBe("TypeError");
+    expect(directBlocked.directive).toContain("connect-src");
+
+    const pageErrors = [];
+    page.on("pageerror", (error) => pageErrors.push(error.message));
+    await page.route("**/config.json", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ bffUrl: stack.bffUrl }),
+      }),
+    );
+    await page.goto(other.origin);
+    await expect.poll(() => pageErrors.length).toBeGreaterThan(0);
+    expect(pageErrors.join("\n")).toContain("RPC base URL must stay on page origin");
+    expect(bffRequests).toEqual([]);
+  } finally {
+    await other.close();
+  }
 });
 
 test("a cookie gives no access in the browser or outside it", async ({
