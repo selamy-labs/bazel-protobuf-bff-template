@@ -100,6 +100,41 @@ test("ESLint refuses non-BFF network APIs and external URLs in client source", a
       'export const x = () => globalThis.fetch("config.json");',
       "web/client/transport.ts",
     ],
+    [
+      "Connect transport fetch wrapper with non-omit credentials",
+      'export const t = createConnectTransport({ baseUrl: "", fetch: (input, init) => fetch(input, { ...init, credentials: "include" }) });',
+      "web/client/transport.ts",
+    ],
+    [
+      "Connect transport fetch wrapper with trailing spread override",
+      'export const t = createConnectTransport({ baseUrl: "", fetch: (input, init) => fetch(input, { ...init, credentials: "omit", ...extra }) });',
+      "web/client/transport.ts",
+    ],
+    [
+      "Connect transport fetch wrapper with duplicate credentials override",
+      'export const t = createConnectTransport({ baseUrl: "", fetch: (input, init) => fetch(input, { ...init, credentials: "omit", credentials: "include" }) });',
+      "web/client/transport.ts",
+    ],
+    [
+      "Connect transport fetch wrapper with spread after credentials",
+      'export const t = createConnectTransport({ baseUrl: "", fetch: (input, init) => fetch(input, { credentials: "omit", ...init }) });',
+      "web/client/transport.ts",
+    ],
+    [
+      "Connect transport fetch wrapper with mismatched identifier",
+      'export const t = createConnectTransport({ baseUrl: "", fetch: (input, init) => fetch(otherUrl, { ...init, credentials: "omit" }) });',
+      "web/client/transport.ts",
+    ],
+    [
+      "Connect transport fetch wrapper nested inside helper",
+      'export const t = createConnectTransport(wrap({ fetch: (input, init) => fetch(input, { ...init, credentials: "omit" }) }));',
+      "web/client/transport.ts",
+    ],
+    [
+      "Connect transport fetch wrapper outside transport.ts",
+      'export const t = createConnectTransport({ baseUrl: "", fetch: (input, init) => fetch(input, { ...init, credentials: "omit" }) });',
+      "web/app/App.tsx",
+    ],
     ["XMLHttpRequest", "export const x = () => new XMLHttpRequest();", "web/app/App.tsx"],
     [
       "WebSocket",
@@ -140,6 +175,9 @@ test("ESLint permits same-origin config.json bootstrap and clean Connect client 
   const cleanClient = "export function ping(x: string): string { return x; }\n";
   assert.deepEqual(await lintErrors(cleanMain, "web/app/main.tsx"), []);
   assert.deepEqual(await lintErrors(cleanClient, "web/client/transport.ts"), []);
+  const omitTransport =
+    'export const t = createConnectTransport({ baseUrl: "", fetch: (input, init) => fetch(input, { ...init, credentials: "omit" }) });\n';
+  assert.deepEqual(await lintErrors(omitTransport, "web/client/transport.ts"), []);
 });
 
 test("built production and development bundles contain zero external origins or forbidden APIs", () => {

@@ -14,7 +14,7 @@ expect() { # expect <name> <want> <mutation> [tofu]
   rm -rf "$T/s"; cp -rL "$service" "$T/s"; cp -L "$inputs" "$T/inputs.json"; cp -L "$pipeline" "$T/cloudbuild.yaml"
   case "$3" in
     none) ;;
-    refused_inputs) replace "$T/inputs.json" '"allowed_origin": "https://example-owner.github.example.invalid"' '"allowed_origin": "https://*.example.invalid"' ;;
+    refused_inputs) replace "$T/inputs.json" '"allowed_origin": "https://bff.example.invalid"' '"allowed_origin": "https://*.example.invalid"' ;;
     serving_unknown_digest) replace "$T/inputs.json" '"serving_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"' '"serving_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"' ;;
     third_resource) printf '\nresource "google_storage_bucket" "extra" {\n  name     = "extra"\n  location = "US"\n}\n' >>"$T/s/main.tf" ;;
     hard_coded_project) replace "$T/s/versions.tf" '  project = jsondecode(file(var.inputs_file)).contract.project_id' '  project = "some-real-project"' ;;

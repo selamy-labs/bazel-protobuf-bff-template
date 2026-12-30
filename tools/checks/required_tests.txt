@@ -53,6 +53,7 @@
 //web/e2e:stories_e2e_test e2e
 //web/e2e:story_controls_test e2e
 //web/e2e:video_evidence_test e2e
+//web/serve:serve_test build-test
 //web/lint:eslint_test build-test
 //web/lint:eslint_witness_test build-test
 //web/lint:bff_only_witness_test build-test
