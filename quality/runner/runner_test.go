@@ -511,59 +511,99 @@ func startProcess(t *testing.T, args ...string) *exec.Cmd {
 	return command
 }
 
-func startFakeServer(t *testing.T, readyPath, outputBase string) *exec.Cmd {
+func startFakeServer(t *testing.T, outputBase string) (int, <-chan struct{}) {
 	t.Helper()
-	// Wait until the child runs shell code so /proc/<pid>/cmdline is populated past execve.
-	script := `printf ready >"$1.tmp" && mv "$1.tmp" "$1" && while :; do sleep 0.05; done`
-	command := startProcess(t, "sh", "-c", script, "sh", readyPath, "--output_base="+outputBase)
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		if _, err := os.Stat(readyPath); err == nil {
-			return command
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("fake server %d never became ready", command.Process.Pid)
-		}
-		time.Sleep(5 * time.Millisecond)
+	ready, signal, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
 	}
+	defer func() { _ = ready.Close() }()
+
+	// Only the running shell can signal that its command line is ready to inspect.
+	command := exec.Command("sh", "-c", `printf . && while :; do sleep 0.05; done`, "--output_base="+outputBase)
+	command.Stdout = signal
+	err = command.Start()
+	_ = signal.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan struct{})
+	go func() {
+		_ = command.Wait()
+		close(exited)
+	}()
+	t.Cleanup(func() {
+		_ = command.Process.Kill()
+		<-exited
+	})
+
+	if err := ready.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var marker [1]byte
+	if _, err := ready.Read(marker[:]); err != nil {
+		t.Fatalf("fake server %d never became ready: %v", command.Process.Pid, err)
+	}
+	return command.Process.Pid, exited
 }
 
-func TestServerStopRequiresExactIdentity(t *testing.T) {
-	base := t.TempDir()
+func publishServerPID(t *testing.T, base string, pid int) {
+	t.Helper()
 	pidfile := filepath.Join(base, "server", "server.pid.txt")
 	if err := os.MkdirAll(filepath.Dir(pidfile), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	readyDir := t.TempDir()
-	bystander := startFakeServer(t, filepath.Join(readyDir, "bystander.ready"), base+"-other")
-	if err := os.WriteFile(pidfile, []byte(strconv.Itoa(bystander.Process.Pid)), 0o644); err != nil {
+	if err := os.WriteFile(pidfile, []byte(strconv.Itoa(pid)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := StopOwnedServer(base); err == nil || !strings.Contains(err.Error(), "left running") {
-		t.Fatalf("a process that is not this base's server: %v", err)
+}
+
+func TestServerStopRequiresExactIdentity(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		suffix   string
+		wantStop bool
+	}{
+		{name: "near match", suffix: "-other"},
+		{name: "exact match", wantStop: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			base := t.TempDir()
+			pid, exited := startFakeServer(t, base+test.suffix)
+			publishServerPID(t, base, pid)
+
+			err := StopOwnedServer(base)
+
+			if !test.wantStop {
+				if err == nil || !strings.Contains(err.Error(), "left running") {
+					t.Fatalf("a process that is not this base's server: %v", err)
+				}
+				if !alive(pid) {
+					t.Fatal("the bystander was signaled on the word of a PID file")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-exited:
+			case <-time.After(3 * time.Second):
+				t.Fatal("the proved owned server is still running")
+			}
+		})
 	}
-	if !alive(bystander.Process.Pid) {
-		t.Fatal("the bystander was signaled on the word of a PID file")
+}
+
+func TestServerStopWithoutPIDFile(t *testing.T) {
+	base := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(base, "server"), 0o755); err != nil {
+		t.Fatal(err)
 	}
 
-	owned := startFakeServer(t, filepath.Join(readyDir, "owned.ready"), base)
-	done := make(chan error, 1)
-	go func() { done <- owned.Wait() }()
-	if err := os.WriteFile(pidfile, []byte(strconv.Itoa(owned.Process.Pid)), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := StopOwnedServer(base); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-done:
-	case <-time.After(3 * time.Second):
-		t.Fatal("the proved owned server is still running")
-	}
-	if err := os.Remove(pidfile); err != nil {
-		t.Fatal(err)
-	}
-	if err := StopOwnedServer(base); err != nil {
+	err := StopOwnedServer(base)
+
+	if err != nil {
 		t.Fatalf("no server to stop: %v", err)
 	}
 }
