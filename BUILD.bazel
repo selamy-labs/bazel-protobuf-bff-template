@@ -442,6 +442,7 @@ sh_test(
     args = ["$(rootpath @bff_template_quality//tools:yq)"],
     data = [
         ".specify/init-options.json",
+        ".specify/integrations/claude.manifest.json",
         ".specify/integrations/speckit.manifest.json",
         ".specify/workflows/workflow-registry.json",
         "tools/speckit/normalize_json.sh",

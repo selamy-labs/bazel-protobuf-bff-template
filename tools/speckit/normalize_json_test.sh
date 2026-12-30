@@ -55,5 +55,10 @@ rc=0
 "$normalize" .specify/init-options.json .specify/init-options.json >/dev/null 2>"$work/err" || rc=$?
 [[ $rc -eq 2 ]] || fail "an undeclared file must be refused, got exit $rc"
 
+for path in "$speckit" .specify/integrations/claude.manifest.json "$registry"; do
+  canon "$path" "$path" >"$work/base" 2>"$work/err" || fail "normalizing $path failed"
+  [[ ! -s "$work/err" ]] || fail "unexpected stderr normalizing $path: $(cat "$work/err")"
+done
+
 [[ $failures -eq 0 ]] && echo "ok   normalize-json"
 exit "$failures"
