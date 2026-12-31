@@ -135,8 +135,10 @@ concurrency; it must not be described as a compare-and-swap operation.
 Browser sessions are scoped to the configured issuer and client. An unconfigured page
 emits no credential. sessionStorage remains readable to same-origin JavaScript: this is
 not an HttpOnly session or an XSS containment boundary. Sign-out invalidates any token
-exchange already in flight. Browser expiry checks are presentation guards; the server
-remains responsible for authenticating each RPC.
+exchange already in flight. Browser expiry checks compare directly against the token's
+`expiresAt` without a local skew buffer and serve as presentation guards; signed-out
+submissions remain server-refused (`401`), and the server remains responsible for
+authenticating each RPC.
 
 ## Verifier policy and telemetry composition
 

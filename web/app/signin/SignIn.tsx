@@ -4,6 +4,7 @@ import {
   begin,
   complete,
   current,
+  nextExpiryStepMs,
   returned,
   signOut as forget,
   SignInError,
@@ -112,17 +113,15 @@ export function useSignIn(config: SignInConfig | undefined, client: SignInTransp
     let timer = 0;
     const check = (): void => {
       window.clearTimeout(timer);
-      const remaining = state.session.expiresAt - ports.now();
-      if (remaining <= 0) {
-        if (current(ports, config) === null) {
-          signedInRef.current = false;
-          setState((shown) =>
-            shown.status === "signed-in" ? { status: "signed-out", endedBy: "expired" } : shown,
-          );
-        }
+      const stepMs = nextExpiryStepMs(ports, config, state.session.expiresAt, maxStepMs);
+      if (stepMs === null) {
+        signedInRef.current = false;
+        setState((shown) =>
+          shown.status === "signed-in" ? { status: "signed-out", endedBy: "expired" } : shown,
+        );
         return;
       }
-      timer = window.setTimeout(check, Math.min(remaining, maxStepMs));
+      timer = window.setTimeout(check, stepMs);
     };
     const onVisibility = (): void => {
       if (document.visibilityState !== "hidden") {

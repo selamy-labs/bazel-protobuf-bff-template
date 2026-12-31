@@ -67,8 +67,17 @@ function generateRequestId(): string {
 }
 
 const pendingCreateStorageKey = "notes.create.pending";
+const maxPendingCreateKeys = 16;
 
 type PendingStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+type PendingEntry = { fingerprint: string; requestId: string };
+
+/** One acquired create idempotency key and whether it already existed from an earlier attempt. */
+export type AcquiredCreateKey = {
+  fingerprint: string;
+  requestId: string;
+  existed: boolean;
+};
 
 function browserSessionStorage(): PendingStorage | null {
   try {
@@ -83,60 +92,128 @@ async function sha256Hex(text: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+function isPendingEntry(value: unknown): value is PendingEntry {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "fingerprint" in value &&
+    "requestId" in value &&
+    typeof value.fingerprint === "string" &&
+    value.fingerprint.length > 0 &&
+    typeof value.requestId === "string" &&
+    value.requestId.length > 0
+  );
+}
+
+function parsePendingEntries(raw: string | null): Map<string, string> {
+  const entries = new Map<string, string>();
+  if (!raw) {
+    return entries;
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    const items = Array.isArray(parsed) ? parsed : [parsed];
+    for (const item of items) {
+      if (isPendingEntry(item)) {
+        entries.delete(item.fingerprint);
+        entries.set(item.fingerprint, item.requestId);
+      }
+    }
+  } catch {
+    return entries;
+  }
+  return entries;
+}
+
+function trimEntries(entries: Map<string, string>, limit: number): void {
+  for (const oldest of entries.keys()) {
+    if (entries.size <= limit) {
+      return;
+    }
+    entries.delete(oldest);
+  }
+}
+
 /**
- * Retains one idempotency key for a pending note creation across lost replies and tab reloads.
- * Keyed by a digest of (sessionScope, title, body) so raw note text and credentials never touch
- * browser storage, and cleared on confirmed completion, clear refusal, or session change.
+ * Retains idempotency keys for pending note creations across lost replies, draft switches, and
+ * tab reloads. Keyed by a digest of (sessionScope, title, body) inside a bounded map so raw note
+ * text and credentials never touch browser storage, and cleared per-entry on confirmed completion
+ * or clear refusal, or wholesale on explicit sign-out.
  */
 export class CreateKey {
-  #pending: { fingerprint: string; requestId: string } | null = null;
+  #pending = new Map<string, string>();
   #generation = 0;
   readonly #generate: () => string;
   readonly #storage: PendingStorage | null;
   readonly #digest: (text: string) => Promise<string>;
+  readonly #limit: number;
 
   constructor(
     options: {
       generate?: () => string;
       storage?: PendingStorage | null;
       digest?: (text: string) => Promise<string>;
+      limit?: number;
     } = {},
   ) {
     this.#generate = options.generate ?? generateRequestId;
     this.#storage = options.storage === undefined ? browserSessionStorage() : options.storage;
     this.#digest = options.digest ?? sha256Hex;
+    this.#limit = options.limit ?? maxPendingCreateKeys;
   }
 
-  #readStored(fingerprint: string): string | null {
+  #readStored(): Map<string, string> {
     try {
-      const raw = this.#storage?.getItem(pendingCreateStorageKey);
-      if (!raw) {
-        return null;
-      }
-      const parsed: unknown = JSON.parse(raw);
-      if (
-        typeof parsed === "object" &&
-        parsed !== null &&
-        "fingerprint" in parsed &&
-        "requestId" in parsed &&
-        parsed.fingerprint === fingerprint &&
-        typeof parsed.requestId === "string" &&
-        parsed.requestId.length > 0
-      ) {
-        return parsed.requestId;
-      }
-      return null;
+      return parsePendingEntries(this.#storage?.getItem(pendingCreateStorageKey) ?? null);
     } catch {
-      return null;
+      return new Map();
     }
   }
 
-  #writeStored(fingerprint: string, requestId: string): void {
+  #writeStored(entries: Map<string, string>): void {
     try {
-      this.#storage?.setItem(pendingCreateStorageKey, JSON.stringify({ fingerprint, requestId }));
+      if (entries.size === 0) {
+        this.#storage?.removeItem(pendingCreateStorageKey);
+        return;
+      }
+      const serialized = Array.from(entries, ([fingerprint, requestId]) => ({
+        fingerprint,
+        requestId,
+      }));
+      this.#storage?.setItem(pendingCreateStorageKey, JSON.stringify(serialized));
     } catch {
       // Storage unavailable (quota or disabled): keep in-memory retention.
     }
+  }
+
+  /**
+   * Acquires the retained key for an unchanged scope and payload, or allocates a fresh one inside
+   * a bounded map. Returns null if invalidated while digesting.
+   */
+  async acquire(scope: string, title: string, body: string): Promise<AcquiredCreateKey | null> {
+    const generation = this.#generation;
+    const fingerprint = await this.#digest(JSON.stringify([scope, title, body]));
+    if (generation !== this.#generation) {
+      return null;
+    }
+    const existing = this.#pending.get(fingerprint);
+    if (existing !== undefined) {
+      return { fingerprint, requestId: existing, existed: true };
+    }
+    const stored = this.#readStored();
+    const recovered = stored.get(fingerprint);
+    if (recovered !== undefined) {
+      this.#pending.set(fingerprint, recovered);
+      trimEntries(this.#pending, this.#limit);
+      return { fingerprint, requestId: recovered, existed: true };
+    }
+    const requestId = this.#generate();
+    this.#pending.set(fingerprint, requestId);
+    trimEntries(this.#pending, this.#limit);
+    stored.set(fingerprint, requestId);
+    trimEntries(stored, this.#limit);
+    this.#writeStored(stored);
+    return { fingerprint, requestId, existed: false };
   }
 
   /**
@@ -144,32 +221,25 @@ export class CreateKey {
    * or returns null if clear() invalidated this computation while digesting.
    */
   async forPayload(scope: string, title: string, body: string): Promise<string | null> {
-    const generation = this.#generation;
-    const fingerprint = await this.#digest(JSON.stringify([scope, title, body]));
-    if (generation !== this.#generation) {
-      return null;
-    }
-    if (this.#pending !== null && this.#pending.fingerprint === fingerprint) {
-      return this.#pending.requestId;
-    }
-    const stored = this.#readStored(fingerprint);
-    if (stored !== null) {
-      this.#pending = { fingerprint, requestId: stored };
-      return stored;
-    }
-    const requestId = this.#generate();
-    this.#pending = { fingerprint, requestId };
-    this.#writeStored(fingerprint, requestId);
-    return requestId;
+    const entry = await this.acquire(scope, title, body);
+    return entry?.requestId ?? null;
+  }
+
+  /** Removes one resolved payload's key while preserving other pending drafts. */
+  clearEntry(fingerprint: string): void {
+    this.#pending.delete(fingerprint);
+    const stored = this.#readStored();
+    stored.delete(fingerprint);
+    this.#writeStored(stored);
   }
 
   /** Invalidates in-flight key allocations without removing persisted session storage. */
   invalidate(): void {
     this.#generation += 1;
-    this.#pending = null;
+    this.#pending.clear();
   }
 
-  /** Clears the retained key in memory and session storage and invalidates suspended calls. */
+  /** Clears all retained keys in memory and session storage and invalidates suspended calls. */
   clear(): void {
     this.invalidate();
     try {
