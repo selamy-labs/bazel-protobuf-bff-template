@@ -145,7 +145,18 @@ function copyResponseHeaders(headers) {
   return { ...out, ...securityHeaders() };
 }
 
-function sendUnavailable(response) {
+function formatProxyError(reason) {
+  if (reason instanceof Error) {
+    const code = "code" in reason && typeof reason.code === "string" ? `${reason.code}: ` : "";
+    return `${code}${reason.message}`;
+  }
+  return String(reason);
+}
+
+function sendUnavailable(response, reason) {
+  if (reason !== undefined) {
+    console.error(`serve: rpc proxy unavailable: ${formatProxyError(reason)}`);
+  }
   if (response.destroyed || response.writableEnded || response.closed) {
     return;
   }
@@ -164,7 +175,7 @@ function proxyRpc(request, response, upstream, rpcPath) {
     return;
   }
   if (upstream === null) {
-    sendUnavailable(response);
+    sendUnavailable(response, "upstream BFF URL is not configured");
     return;
   }
   const doRequest = upstream.protocol === "https:" ? httpsRequest : httpRequest;
@@ -175,6 +186,7 @@ function proxyRpc(request, response, upstream, rpcPath) {
       port: upstream.port,
       path: `${upstream.basePath}${rpcPath}`,
       method: "POST",
+      agent: false,
       headers: forwardRequestHeaders(request.headers),
     },
     (upstreamRes) => {
@@ -186,7 +198,7 @@ function proxyRpc(request, response, upstream, rpcPath) {
       });
     },
   );
-  upstreamReq.on("error", () => sendUnavailable(response));
+  upstreamReq.on("error", (err) => sendUnavailable(response, err));
   response.on("close", () => {
     if (!response.writableEnded) {
       upstreamReq.destroy();
@@ -194,7 +206,7 @@ function proxyRpc(request, response, upstream, rpcPath) {
   });
   pipeline(request, upstreamReq, (err) => {
     if (err) {
-      sendUnavailable(response);
+      sendUnavailable(response, err);
     }
   });
 }
@@ -218,7 +230,12 @@ async function serveStatic(base, under, response) {
   }
 }
 
-export async function serve(root, port, basePath) {
+// Keep browser-facing connections open past the BFF's 60 s IdleTimeout so slow CLI steps never
+// race Node's 5 s default keep-alive close on a non-idempotent POST.
+const SERVER_KEEP_ALIVE_TIMEOUT_MS = 65_000;
+const SERVER_HEADERS_TIMEOUT_MS = 66_000;
+
+export async function serve(root, port, basePath, options = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
     throw new Error(`serve: port must be a whole number from 0 (ephemeral) to 65535, not ${port}`);
   }
@@ -228,7 +245,7 @@ export async function serve(root, port, basePath) {
     );
   }
   const config = { bffUrl: basePath === "/" ? "" : basePath.slice(0, -1) };
-  let upstream = null;
+  let upstream = options.bffUrl !== undefined ? parseUpstreamUrl(options.bffUrl) : null;
   const base = path.resolve(root);
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, "http://localhost");
@@ -254,6 +271,8 @@ export async function serve(root, port, basePath) {
     }
     await serveStatic(base, under, response);
   });
+  server.keepAliveTimeout = SERVER_KEEP_ALIVE_TIMEOUT_MS;
+  server.headersTimeout = SERVER_HEADERS_TIMEOUT_MS;
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(port, "127.0.0.1", resolve);
@@ -261,6 +280,7 @@ export async function serve(root, port, basePath) {
   return {
     origin: `http://127.0.0.1:${server.address().port}`,
     basePath,
+    keepAliveTimeoutMs: server.keepAliveTimeout,
     setBffUrl: (url) => {
       upstream = parseUpstreamUrl(url);
     },
@@ -286,11 +306,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const index = process.argv.indexOf(name);
     return index === -1 ? undefined : process.argv[index + 1];
   };
-  const site = await serve(option("--root"), Number(option("--port")), option("--base-path"));
   const bffUrl = option("--bff-url");
-  if (bffUrl !== undefined) {
-    site.setBffUrl(bffUrl);
-  }
+  const site = await serve(
+    option("--root"),
+    Number(option("--port")),
+    option("--base-path"),
+    bffUrl !== undefined ? { bffUrl } : {},
+  );
   console.log(
     JSON.stringify({
       event: "ready",

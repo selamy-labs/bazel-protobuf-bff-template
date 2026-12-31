@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createServer, request as httpRequest } from "node:http";
+import { createServer, globalAgent, request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -341,4 +341,76 @@ test("strips headers nominated by Connection in both request and response direct
       await Promise.all([site.close(), upstream.close()]);
     }
   });
+});
+
+test("serve configures keep-alive above 60s and accepts bffUrl before listening without pooling upstream sockets", async () => {
+  // Arrange
+  const upstream = await startUpstream((req, res) => {
+    req.resume();
+    res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ ok: true }));
+  });
+
+  await withRoot(async (root) => {
+    const site = await serve(root, 0, "/", { bffUrl: upstream.origin });
+    try {
+      // Act
+      const reply = await fetch(`${site.origin}/template.notes.v1.NoteService/GetNote`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      const body = await reply.json();
+      const upstreamPort = new URL(upstream.origin).port;
+      const pooledForUpstream = Object.keys(globalAgent.freeSockets).filter((key) =>
+        key.includes(`:${upstreamPort}:`),
+      );
+
+      // Assert
+      assert.equal(reply.status, 200);
+      assert.deepEqual(body, { ok: true });
+      assert.equal(site.keepAliveTimeoutMs >= 65_000, true);
+      assert.deepEqual(pooledForUpstream, []);
+    } finally {
+      await Promise.all([site.close(), upstream.close()]);
+    }
+  });
+});
+
+test("proxy logs the underlying error on 503 without leaking it in the response body", async () => {
+  // Arrange
+  const dead = await startUpstream((_req, res) => res.end());
+  const deadOrigin = dead.origin;
+  await dead.close();
+  const logged = [];
+  const originalError = console.error;
+  console.error = (...args) => logged.push(args.join(" "));
+
+  try {
+    await withRoot(async (root) => {
+      const site = await serve(root, 0, "/", { bffUrl: deadOrigin });
+      try {
+        // Act
+        const reply = await fetch(`${site.origin}/template.notes.v1.NoteService/GetNote`, {
+          method: "POST",
+          body: "{}",
+        });
+        const body = await reply.json();
+
+        // Assert
+        assert.equal(reply.status, 503);
+        assert.deepEqual(body, { code: "unavailable", message: "unavailable" });
+        assert.equal(
+          logged.some(
+            (line) =>
+              line.includes("serve: rpc proxy unavailable:") && line.includes("ECONNREFUSED"),
+          ),
+          true,
+        );
+      } finally {
+        await site.close();
+      }
+    });
+  } finally {
+    console.error = originalError;
+  }
 });

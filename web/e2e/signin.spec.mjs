@@ -467,12 +467,6 @@ test("exact-deadline expiry stops CreateNote and GetNote at credential check and
   notes,
   stack,
 }) => {
-  await notes.addInitScript(() => {
-    const realNow = Date.now.bind(Date);
-    window.__fixedNow = null;
-    Date.now = () => window.__fixedNow ?? realNow();
-  });
-
   let createCalls = 0;
   let openCalls = 0;
   notes.on("request", (request) => {
@@ -494,10 +488,12 @@ test("exact-deadline expiry stops CreateNote and GetNote at credential check and
   await notes.getByLabel("Title").fill("at deadline");
   await notes.getByLabel("Body").fill("private text");
   await notes.getByLabel("Name").fill("notes/deadline");
-  await notes.evaluate(() => {
-    const session = JSON.parse(sessionStorage.getItem("signin.session") ?? "null");
-    window.__fixedNow = session.expiresAt;
-  });
+  const createExpiresAt = await notes.evaluate(
+    () => JSON.parse(sessionStorage.getItem("signin.session") ?? "null")?.expiresAt,
+  );
+  expect(typeof createExpiresAt).toBe("number");
+  await notes.clock.pauseAt(Date.now());
+  await notes.clock.setSystemTime(createExpiresAt);
   await expect(notes.getByTestId("signed-in")).toHaveText("Signed in as ana");
   await notes.getByRole("button", { name: "Create note" }).click();
 
@@ -509,6 +505,7 @@ test("exact-deadline expiry stops CreateNote and GetNote at credential check and
   await expect(notes.getByLabel("Name")).toHaveValue("");
   expect(await notes.evaluate(() => sessionStorage.getItem("notes.create.pending"))).toBeNull();
 
+  await notes.clock.setSystemTime(Date.now());
   await notes.reload();
   stack.issuer.ttlSeconds = 30;
   try {
@@ -518,10 +515,11 @@ test("exact-deadline expiry stops CreateNote and GetNote at credential check and
   }
 
   await notes.getByLabel("Name").fill("notes/deadline-open");
-  await notes.evaluate(() => {
-    const session = JSON.parse(sessionStorage.getItem("signin.session") ?? "null");
-    window.__fixedNow = session.expiresAt;
-  });
+  const openExpiresAt = await notes.evaluate(
+    () => JSON.parse(sessionStorage.getItem("signin.session") ?? "null")?.expiresAt,
+  );
+  expect(typeof openExpiresAt).toBe("number");
+  await notes.clock.setSystemTime(openExpiresAt);
   await expect(notes.getByTestId("signed-in")).toHaveText("Signed in as ana");
   await notes.getByRole("button", { name: "Open note" }).click();
 
@@ -535,12 +533,6 @@ test("session expiry during an in-flight save warns and retains the retry key; e
   notes,
   stack,
 }) => {
-  await notes.addInitScript(() => {
-    const realNow = Date.now.bind(Date);
-    window.__fixedNow = null;
-    Date.now = () => window.__fixedNow ?? realNow();
-  });
-
   const seenRequestIds = [];
   let holdNext = false;
   let savedName = "";
@@ -586,14 +578,18 @@ test("session expiry during an in-flight save warns and retains the retry key; e
   let savedPromise = new Promise((resolve) => {
     markSaved = resolve;
   });
+  await notes.clock.pauseAt(Date.now());
   holdNext = true;
   await createNote(notes, "Expired mid-save", "must recover without duplicating");
   await savedPromise;
   expect(savedName).toMatch(/^notes\//);
 
+  const expiresAt = await notes.evaluate(
+    () => JSON.parse(sessionStorage.getItem("signin.session") ?? "null")?.expiresAt,
+  );
+  expect(typeof expiresAt).toBe("number");
+  await notes.clock.setSystemTime(expiresAt + 1000);
   await notes.evaluate(() => {
-    const session = JSON.parse(sessionStorage.getItem("signin.session") ?? "null");
-    window.__fixedNow = session.expiresAt + 1000;
     window.dispatchEvent(new Event("focus"));
   });
 
@@ -613,15 +609,13 @@ test("session expiry during an in-flight save warns and retains the retry key; e
   expect(stored).not.toContain("must recover without duplicating");
 
   releaseReply?.();
+  await notes.clock.setSystemTime(Date.now());
   await notes.waitForTimeout(100);
   await expect(notes.getByTestId("note")).toHaveCount(0);
   await expect(notes.getByTestId("failure")).toHaveText(
     "Your session ended before the answer arrived. The note may have been saved.",
   );
 
-  await notes.evaluate(() => {
-    window.__fixedNow = null;
-  });
   await signIn(notes, stack, "ana");
   await createNote(notes, "Expired mid-save", "must recover without duplicating");
   await expect(notes.getByTestId("note-name")).toHaveText(savedName);
