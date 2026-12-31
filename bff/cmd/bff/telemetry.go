@@ -61,7 +61,7 @@ func resolveTelemetry(getenv func(string) string) (telemetry.Config, map[string]
 	for _, field := range []struct {
 		name, value string
 		target      *time.Duration
-	}{{"BFF_OTEL_BATCH_DELAY", "1s", &c.BatchDelay}, {"BFF_OTEL_EXPORT_TIMEOUT", "2s", &c.ExportTimeout}, {"BFF_OTEL_METRIC_INTERVAL", "10s", &c.MetricInterval}, {"BFF_OTEL_SHUTDOWN_TIMEOUT", "5s", &c.ShutdownTimeout}} {
+	}{{"BFF_OTEL_BATCH_DELAY", "1s", &c.BatchDelay}, {"BFF_OTEL_EXPORT_TIMEOUT", "2s", &c.ExportTimeout}, {"BFF_OTEL_METRIC_INTERVAL", "10s", &c.MetricInterval}, {"BFF_OTEL_SHUTDOWN_TIMEOUT", "3s", &c.ShutdownTimeout}} {
 		*field.target, err = time.ParseDuration(read(field.name, field.value))
 		if err != nil {
 			return c, sources, fmt.Errorf("%s: duration required", field.name)

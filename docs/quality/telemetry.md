@@ -8,7 +8,7 @@ startup refusal before telemetry is configured.
 
 Defaults at composition: environment `prod`, sample ratio 1, queue 2048 spans,
 batch 512 spans, batch delay 1s, export timeout 2s, metric interval 10s, shutdown
-bound 5s, histogram seconds `.001,.005,.01,.05,.1,.5,1,5`. Each has a corresponding
+bound 3s, histogram seconds `.001,.005,.01,.05,.1,.5,1,5`. Each has a corresponding
 `BFF_OTEL_*` override in `resolveTelemetry`; a present sample ratio zero is valid.
 The typed adapter refuses absent, invalid or out-of-range fields, without fallback.
 
@@ -51,9 +51,11 @@ A hosted run must still settle three things. None is decided here, and each is a
 - **CPU between requests.** The service scales to zero under request-based billing, where the platform allocates
   CPU only during requests. Batches and metric intervals can therefore wait for the next request, and metrics
   from an idle instance may arrive late or not at all. Instance-based billing changes this and changes the cost.
-- **The shutdown window.** The platform allows 10 seconds between SIGTERM and SIGKILL. The server's drain bound and
-  the telemetry shutdown bound are 5 seconds each and run in turn, so the worst case uses the whole window, and
-  a slow collector can lose the final batch. Failed batches are never replayed, so this loses data, not requests.
+- **The shutdown window.** The platform allows 10 seconds between SIGTERM and SIGKILL. The server's drain bound
+  (`4s`), post-cancel handler exit grace (at most `1s`), and telemetry shutdown bound (`3s`) run in turn, so the
+  worst case (`<= 8s`) finishes inside the 10-second window with at least 2 seconds of margin before SIGKILL. A slow
+  collector can still lose the final batch, and failed batches are never replayed, so this loses telemetry data, not
+  completed requests.
 
 ## The local viewer
 

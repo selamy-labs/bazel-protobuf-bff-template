@@ -404,6 +404,77 @@ func TestRunBoundsWaitWhenWriteIgnoresCancel(t *testing.T) {
 	}
 }
 
+func TestRunJoinsUnacknowledgedHandlersErrorWhenWriteIgnoresCancel(t *testing.T) {
+	// Arrange
+	store := &unresponsiveStore{
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	t.Cleanup(func() { close(store.release) })
+	config := valid()
+	config.Mode = ModeDev
+	config.Authenticator = testidentity.Authenticator{}
+	config.Store = store
+	config.Calls = CallLimits{DefaultDeadline: 5 * time.Second, MaxDeadline: 10 * time.Second, MaxRequestBytes: 64 << 10}
+	config.Listener.ShutdownBound = 60 * time.Millisecond
+	addr, cancel, done := startTestServer(t, config)
+	t.Cleanup(cancel)
+
+	callDone := make(chan struct{})
+	go func() {
+		resp, err := postCreateNote(addr)
+		if err == nil && resp != nil {
+			_ = resp.Body.Close()
+		}
+		close(callDone)
+	}()
+	<-store.entered
+
+	// Act
+	cancel()
+	runErr := <-done
+	<-callDone
+
+	// Assert
+	if !errors.Is(runErr, ErrUnacknowledgedHandlers) {
+		t.Fatalf("Run error = %v, want ErrUnacknowledgedHandlers", runErr)
+	}
+}
+
+func TestRunOmitsUnacknowledgedHandlersErrorWhenWriteExitsDuringGrace(t *testing.T) {
+	// Arrange
+	store := newBlockingStore()
+	store.rollbackDelay = 20 * time.Millisecond
+	config := valid()
+	config.Mode = ModeDev
+	config.Authenticator = testidentity.Authenticator{}
+	config.Store = store
+	config.Calls = CallLimits{DefaultDeadline: 5 * time.Second, MaxDeadline: 10 * time.Second, MaxRequestBytes: 64 << 10}
+	config.Listener.ShutdownBound = 100 * time.Millisecond
+	addr, cancel, done := startTestServer(t, config)
+	t.Cleanup(cancel)
+
+	callDone := make(chan struct{})
+	go func() {
+		resp, err := postCreateNote(addr)
+		if err == nil && resp != nil {
+			_ = resp.Body.Close()
+		}
+		close(callDone)
+	}()
+	<-store.entered
+
+	// Act
+	cancel()
+	runErr := <-done
+	<-callDone
+
+	// Assert
+	if errors.Is(runErr, ErrUnacknowledgedHandlers) {
+		t.Fatalf("Run error = %v, want no ErrUnacknowledgedHandlers after cooperative exit", runErr)
+	}
+}
+
 func TestRunTimeoutOnSlowHeadersNeverAdmitsLateWrite(t *testing.T) {
 	// Arrange
 	store := newBlockingStore()

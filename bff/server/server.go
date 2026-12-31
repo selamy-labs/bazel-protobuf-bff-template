@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sync/atomic"
 	"time"
 
 	"example.com/bfftemplate/bff/app"
@@ -45,10 +46,14 @@ type ListenerLimits struct {
 	ShutdownBound time.Duration
 }
 
+// ErrUnacknowledgedHandlers reports that one or more active HTTP handlers did not exit within the
+// post-cancel grace window after shutdown drain expiry.
+var ErrUnacknowledgedHandlers = errors.New("shutdown: active handlers did not exit after cancellation")
+
 // The listener's invariants: a drain beyond thirty seconds would hold a rollout, and headers stay small.
 const (
 	shutdownCeiling    = 30 * time.Second
-	cancelWaitBound    = 500 * time.Millisecond
+	cancelWaitBound    = time.Second
 	headerBytesFloor   = 1 << 10
 	headerBytesCeiling = 1 << 20
 )
@@ -177,8 +182,15 @@ func Run(ctx context.Context, config Config) error {
 	}
 	baseCtx, cancelBase := context.WithCancel(context.Background())
 	defer cancelBase()
+	var active atomic.Int64
+	inner := NewHandler(config)
+	tracked := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		active.Add(1)
+		defer active.Add(-1)
+		inner.ServeHTTP(w, r)
+	})
 	server := &http.Server{
-		Handler:           NewHandler(config),
+		Handler:           tracked,
 		BaseContext:       func(net.Listener) context.Context { return baseCtx },
 		ConnState:         config.connState,
 		ReadHeaderTimeout: config.Listener.ReadHeaderTimeout,
@@ -207,10 +219,21 @@ func Run(ctx context.Context, config Config) error {
 	defer cancel()
 	if err := server.Shutdown(drain); err != nil {
 		cancelBase()
-		finalize, finalizeCancel := context.WithTimeout(context.Background(), min(config.Listener.ShutdownBound, cancelWaitBound))
-		defer finalizeCancel()
-		_ = server.Shutdown(finalize)
-		return errors.Join(err, server.Close())
+		grace := min(config.Listener.ShutdownBound, cancelWaitBound)
+		if active.Load() > 0 {
+			finalize, finalizeCancel := context.WithTimeout(context.Background(), grace)
+			defer finalizeCancel()
+			_ = server.Shutdown(finalize)
+		}
+		closeErr := server.Close()
+		if remaining := active.Load(); remaining > 0 {
+			return errors.Join(
+				err,
+				fmt.Errorf("%w (%d remaining after %s grace)", ErrUnacknowledgedHandlers, remaining, grace),
+				closeErr,
+			)
+		}
+		return errors.Join(err, closeErr)
 	}
 	return nil
 }
