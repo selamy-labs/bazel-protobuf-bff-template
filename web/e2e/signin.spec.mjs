@@ -4,6 +4,7 @@
 // the live site against a real issuer is T017's.
 import { test as base, expect } from "@playwright/test";
 
+import { buildTokenClaims } from "./issuer.mjs";
 import { startProductionStack } from "./stack.mjs";
 
 const basePath = "/bazel-protobuf-bff-template/";
@@ -46,6 +47,34 @@ async function signIn(page, stack, subject = "ana") {
 }
 
 const rpc = (stack, method) => `${stack.bffUrl}/template.notes.v1.NoteService/${method}`;
+
+base(
+  "issuer mints positive TTL tokens with at least ttlSeconds remaining across sub-second offsets",
+  () => {
+    // Arrange
+    const baseSec = 1_700_000_000;
+    const offsetsMs = [0, 1, 250, 500, 750, 999];
+    const ttls = [1, 2, 5, 30, 3600];
+    const violations = [];
+
+    // Act
+    for (const ttl of ttls) {
+      for (const offsetMs of offsetsMs) {
+        const nowMs = baseSec * 1000 + offsetMs;
+        const claims = buildTokenClaims("http://127.0.0.1:1", "client-a", ttl, nowMs, {
+          sub: "ana",
+        });
+        const remainingMs = claims.exp * 1000 - nowMs;
+        if (claims.iat * 1000 > nowMs || remainingMs < ttl * 1000) {
+          violations.push({ ttl, offsetMs, iat: claims.iat, exp: claims.exp, remainingMs });
+        }
+      }
+    }
+
+    // Assert
+    expect(violations).toEqual([]);
+  },
+);
 
 test("the production page offers the sign-in and carries no test identity", async ({ notes }) => {
   await expect(notes.getByRole("status")).toHaveText("Not signed in.");
@@ -124,7 +153,13 @@ test("a deep link carrying another tab's answer is refused", async ({ page, stac
 });
 
 test("an ended session is forgotten, and the page says so", async ({ notes, stack }) => {
-  stack.issuer.ttlSeconds = 2;
+  await notes.addInitScript(() => {
+    const realNow = Date.now.bind(Date);
+    window.__clockOffsetMs = 0;
+    Date.now = () => realNow() + window.__clockOffsetMs;
+  });
+
+  stack.issuer.ttlSeconds = 30;
   try {
     await signIn(notes, stack, "ana");
   } finally {
@@ -144,7 +179,15 @@ test("an ended session is forgotten, and the page says so", async ({ notes, stac
   expect(await notes.evaluate(() => sessionStorage.getItem("notes.create.pending"))).not.toBeNull();
   await notes.getByLabel("Name").fill("notes/old");
 
-  await expect(notes.getByRole("status")).toHaveText("Not signed in.", { timeout: 5000 });
+  await notes.evaluate(() => {
+    const session = JSON.parse(sessionStorage.getItem("signin.session") ?? "null");
+    if (!session) {
+      throw new Error("expected active signin.session before advancing expiry");
+    }
+    window.__clockOffsetMs += Math.max(0, session.expiresAt - Date.now()) + 1000;
+  });
+
+  await expect(notes.getByRole("status")).toHaveText("Not signed in.", { timeout: 10000 });
   await expect(notes.getByLabel("Title")).toHaveValue("");
   await expect(notes.getByLabel("Body")).toHaveValue("");
   await expect(notes.getByLabel("Name")).toHaveValue("");
@@ -281,6 +324,9 @@ test("expiry while digest is pending invalidates the in-flight create", async ({
   stack,
 }) => {
   await notes.addInitScript(() => {
+    const realNow = Date.now.bind(Date);
+    window.__clockOffsetMs = 0;
+    Date.now = () => realNow() + window.__clockOffsetMs;
     const subtle = window.crypto?.subtle;
     if (!subtle) {
       return;
@@ -304,7 +350,7 @@ test("expiry while digest is pending invalidates the in-flight create", async ({
     };
   });
 
-  stack.issuer.ttlSeconds = 2;
+  stack.issuer.ttlSeconds = 30;
   try {
     await signIn(notes, stack, "ana");
   } finally {
@@ -324,7 +370,15 @@ test("expiry while digest is pending invalidates the in-flight create", async ({
   await createNote(notes, "Expires mid-digest", "must cancel");
   await notes.waitForFunction(() => window.__digestHeld === true);
 
-  await expect(notes.getByRole("status")).toHaveText("Not signed in.", { timeout: 5000 });
+  await notes.evaluate(() => {
+    const session = JSON.parse(sessionStorage.getItem("signin.session") ?? "null");
+    if (!session) {
+      throw new Error("expected active signin.session before advancing expiry");
+    }
+    window.__clockOffsetMs += Math.max(0, session.expiresAt - Date.now()) + 1000;
+  });
+
+  await expect(notes.getByRole("status")).toHaveText("Not signed in.", { timeout: 10000 });
   await notes.evaluate(() => window.__releaseHeldDigest?.());
   await notes.waitForTimeout(100);
 

@@ -2,7 +2,7 @@
 // starts the real //tools/dev local stack (bff-dev + web/serve with local store), proves CLI->web
 // and web->CLI create/read-by-ID, persistence across full stack restart, typed cross-subject
 // refusal in both clients, and failed-start cleanup safety.
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdtempSync, readdirSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -36,6 +36,20 @@ async function reachable(url) {
   try {
     const response = await fetch(url, { signal: AbortSignal.timeout(1000) });
     return response.status > 0;
+  } catch {
+    return false;
+  }
+}
+
+async function rpcProxyReady(origin) {
+  try {
+    const response = await fetch(`${origin}/template.notes.v1.NoteService/GetNote`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+      signal: AbortSignal.timeout(1000),
+    });
+    return response.status > 0 && response.status !== 503;
   } catch {
     return false;
   }
@@ -178,7 +192,30 @@ async function stopStack(child, origin, bff, options = {}) {
   await waitPortsClosed(origin, bff, cfg.portTimeoutMs);
 }
 
-async function waitForStackReady(child, origin, bff, readOutput, getSpawnError, timeoutMs) {
+const DEFAULT_READY_PROBES = {
+  checkConfig: reachable,
+  checkBff: reachable,
+  checkProxy: rpcProxyReady,
+};
+
+async function stackEndpointsReady(origin, bff, probes) {
+  return (
+    (await probes.checkConfig(`${origin}/config.json`)) &&
+    (await probes.checkBff(`${bff}/`)) &&
+    (await probes.checkProxy(origin))
+  );
+}
+
+async function waitForStackReady(
+  child,
+  origin,
+  bff,
+  readOutput,
+  getSpawnError,
+  timeoutMs,
+  probes = DEFAULT_READY_PROBES,
+) {
+  const resolvedProbes = { ...DEFAULT_READY_PROBES, ...probes };
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const spawnErr = getSpawnError();
@@ -192,7 +229,7 @@ async function waitForStackReady(child, origin, bff, readOutput, getSpawnError, 
         `launcher exited with ${child.exitCode ?? child.signalCode}:\n${readOutput()}`,
       );
     }
-    if ((await reachable(`${origin}/config.json`)) && (await reachable(`${bff}/`))) {
+    if (await stackEndpointsReady(origin, bff, resolvedProbes)) {
       return;
     }
     await sleep(50);
@@ -285,15 +322,39 @@ async function stopAllHandles(handles) {
 }
 
 function runCli(args, bffOrigin) {
-  const result = spawnSync(path.resolve(required("NOTES_CLI_BIN")), args, {
-    encoding: "utf8",
-    env: { ...process.env, NOTES_BFF_ORIGIN: bffOrigin },
-    timeout: 15000,
+  return new Promise((resolve, reject) => {
+    const child = spawn(path.resolve(required("NOTES_CLI_BIN")), args, {
+      env: { ...process.env, NOTES_BFF_ORIGIN: bffOrigin },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    let timedOut = false;
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+    });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, 30000);
+    child.once("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.once("close", (status, signal) => {
+      clearTimeout(timer);
+      if (timedOut) {
+        reject(new Error(`notes CLI timed out after 30000ms (${signal ?? "killed"}): ${stderr}`));
+        return;
+      }
+      resolve({ status, stdout, stderr });
+    });
   });
-  if (result.error) {
-    throw result.error;
-  }
-  return result;
 }
 
 const test = base.extend({
@@ -343,6 +404,33 @@ async function createNoteInWeb(page, title, body) {
   return (await page.getByTestId("note-name").textContent()).trim();
 }
 
+base("waitForStackReady waits until the RPC proxy stops returning unavailable", async () => {
+  // Arrange
+  let proxyChecks = 0;
+  const child = { exitCode: null, signalCode: null };
+
+  // Act
+  await waitForStackReady(
+    child,
+    "http://127.0.0.1:1",
+    "http://127.0.0.1:2",
+    () => "",
+    () => null,
+    2000,
+    {
+      checkConfig: async () => true,
+      checkBff: async () => true,
+      checkProxy: async () => {
+        proxyChecks += 1;
+        return proxyChecks >= 3;
+      },
+    },
+  );
+
+  // Assert
+  expect(proxyChecks).toBe(3);
+});
+
 test("CLI and web share Notes create/read-by-ID, restart persistence, and cross-subject refusal", async ({
   page,
   stackEnv,
@@ -350,7 +438,7 @@ test("CLI and web share Notes create/read-by-ID, restart persistence, and cross-
   let stack = await stackEnv.launch();
 
   // 1. CLI creates a note as ana; web opens it by ID.
-  const cliCreated = runCli(
+  const cliCreated = await runCli(
     [
       "create",
       `--endpoint=${stack.bff}`,
@@ -373,7 +461,7 @@ test("CLI and web share Notes create/read-by-ID, restart persistence, and cross-
 
   // 2. Web creates a second note as ana; CLI reads it by ID.
   const webNoteName = await createNoteInWeb(page, "From Web UI", "Read by Python CLI.");
-  const cliReadWeb = runCli(
+  const cliReadWeb = await runCli(
     ["get", `--endpoint=${stack.bff}`, "--subject=ana", `--name=${webNoteName}`, "--output=json"],
     stack.bff,
   );
@@ -387,7 +475,7 @@ test("CLI and web share Notes create/read-by-ID, restart persistence, and cross-
   await stack.stop();
   stack = await stackEnv.launch();
 
-  const cliAfterRestart = runCli(
+  const cliAfterRestart = await runCli(
     ["get", `--endpoint=${stack.bff}`, "--subject=ana", `--name=${webNoteName}`, "--output=json"],
     stack.bff,
   );
@@ -400,7 +488,7 @@ test("CLI and web share Notes create/read-by-ID, restart persistence, and cross-
   await expect(page.getByRole("heading", { name: "From Python CLI" })).toBeVisible();
 
   // 4. Typed cross-subject refusal: bob cannot read ana's notes in CLI or web.
-  const cliDenied = runCli(
+  const cliDenied = await runCli(
     ["get", `--endpoint=${stack.bff}`, "--subject=bob", `--name=${cliNote.name}`, "--output=json"],
     stack.bff,
   );

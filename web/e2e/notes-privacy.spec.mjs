@@ -335,7 +335,7 @@ function assertWireLedger(rawLedgerText, ownerNoteNames) {
 }
 
 test("owner reopens notes across browser and cli while second seeded identity gets typed refusal", async ({}, testInfo) => {
-  testInfo.setTimeout(60000);
+  expect(testInfo.timeout).toBeGreaterThanOrEqual(90000);
   const bffBin = requiredEnv("BFF_BIN");
   const grpcOwnerBin = requiredEnv("GRPC_OWNER_BIN");
   const cliBin = requiredEnv("NOTES_CLI_BIN");

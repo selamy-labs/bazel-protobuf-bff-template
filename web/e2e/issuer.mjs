@@ -20,6 +20,19 @@ function readForm(request) {
   });
 }
 
+// Positive TTLs round exp up to the next whole second so sub-second mint timing never clips lifetime below ttlSeconds.
+export function buildTokenClaims(origin, clientId, ttlSeconds, nowMs, claims = {}) {
+  const iat = Math.floor(nowMs / 1000);
+  const exp = ttlSeconds > 0 ? Math.ceil(nowMs / 1000) + ttlSeconds : iat + ttlSeconds;
+  return {
+    iss: origin,
+    aud: clientId,
+    iat,
+    exp,
+    ...claims,
+  };
+}
+
 // clientId is the one client registered here; tokens carry it as their audience.
 export async function startIssuer(clientId) {
   const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -36,14 +49,13 @@ export async function startIssuer(clientId) {
   };
 
   function mint(claims) {
-    const now = Math.floor(Date.now() / 1000);
-    const payload = {
-      iss: issuer.origin,
-      aud: clientId,
-      iat: now,
-      exp: now + issuer.ttlSeconds,
-      ...claims,
-    };
+    const payload = buildTokenClaims(
+      issuer.origin,
+      clientId,
+      issuer.ttlSeconds,
+      Date.now(),
+      claims,
+    );
     const signingInput = `${b64(JSON.stringify({ alg: "RS256", typ: "JWT", kid: "local" }))}.${b64(JSON.stringify(payload))}`;
     const signature = sign("sha256", Buffer.from(signingInput), {
       key: privateKey,
