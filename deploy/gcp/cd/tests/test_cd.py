@@ -153,6 +153,34 @@ class PlanGuardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unknown"):
             plan_guard.check(plan, IMAGE, PROJECT, REGION, SERVICE)
 
+    def test_rejects_unapproved_container_image_and_count(self):
+        # Arrange
+        def plan_with_containers(containers):
+            plan = valid_plan(IMAGE)
+            plan["resource_changes"][0]["change"]["after"]["template"][0]["containers"] = containers
+            return plan
+
+        base_template = valid_plan(IMAGE)["resource_changes"][0]["change"]["after"]["template"][0]
+        valid_container = base_template["containers"][0]
+        cases = (
+            ("substituted known image", valid_plan(PREV_IMAGE)),
+            ("empty containers", plan_with_containers([])),
+            ("multiple containers", plan_with_containers([valid_container, copy.deepcopy(valid_container)])),
+            ("non-list containers", plan_with_containers({"image": IMAGE})),
+        )
+        for label, plan in cases:
+            with self.subTest(case=label):
+                # Act & Assert
+                _assert_raises_value_error(
+                    r"^runtime must use exactly the approved image$",
+                    plan_guard.check,
+                    plan,
+                    IMAGE,
+                    PROJECT,
+                    REGION,
+                    SERVICE,
+                )
+
     def test_rejects_wrong_runtime_sa_and_notes_bucket(self):
         with self.assertRaisesRegex(ValueError, "runtime service account"):
             plan_guard.check(
