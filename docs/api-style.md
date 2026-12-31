@@ -10,6 +10,7 @@ honored.
 | AIP-122 resource names | Applied: `notes/{note_id}`. The `note_id` is server-assigned. | response | request |
 | AIP-131 standard get | Applied, except for the response wrapper. | — | `name` field |
 | AIP-133 standard create | Applied, except for the response wrapper and the `parent` field: notes are scoped to the principal, so there is no parent. | `note` field | — |
+| AIP-155 request identification | Applied via optional `request_id` scoped to `(subject, request_id)`; retention, `already_exists` payload conflicts, and edit/delete prerequisites are documented in specs/001 `contracts/notes-api.md`. | `request_id` field | — |
 | AIP-203 field behavior | Written in comments, because the template does not import `google/api`. `name` and `create_time` are output only. | yes | yes |
 | AIP-193 errors | Applied through the mapping in specs/001 `contracts/notes-api.md`. | yes | yes |
 
