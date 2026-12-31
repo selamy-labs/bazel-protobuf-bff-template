@@ -2,12 +2,24 @@ package inputs
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
+
+func assertErrContains(t *testing.T, err error, wantSubstr, desc string) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("expected %s to fail with %q, got nil", desc, wantSubstr)
+	}
+	if !strings.Contains(err.Error(), wantSubstr) {
+		t.Errorf("expected %s error to contain %q, got: %v", desc, wantSubstr, err)
+	}
+}
 
 func TestCheckServiceConfigOnValidServiceFixture(t *testing.T) {
 	dir := t.TempDir()
@@ -438,9 +450,9 @@ provider "google" {
 			if err := os.WriteFile(filepath.Join(dir, "versions.tf"), []byte(content), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if err := CheckServiceConfig(dir); err == nil {
-				t.Fatalf("expected invalid heredoc %s to fail CheckServiceConfig, got nil", tc.name)
-			}
+			err := CheckServiceConfig(dir)
+			assertErrContains(t, err, "offline: invalid HCL configuration in ", "invalid heredoc "+tc.name)
+			assertErrContains(t, err, "versions.tf", "invalid heredoc "+tc.name)
 		})
 	}
 }
@@ -721,9 +733,12 @@ dummy="
 		if err := os.WriteFile(filepath.Join(dirWrong, "versions.tf"), []byte(wrongBinding), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := CheckServiceConfig(dirWrong); err == nil {
-			t.Errorf("expected Other_ID_Start delimiter %q wrong binding to be rejected, got nil", delim)
-		}
+		assertErrContains(
+			t,
+			CheckServiceConfig(dirWrong),
+			"offline: the provider is not bound to the funnel's project",
+			fmt.Sprintf("Other_ID_Start delimiter %q forged binding", delim),
+		)
 	})
 }
 
@@ -805,9 +820,12 @@ FAKE
 		if err := os.WriteFile(filepath.Join(dir, "versions.tf"), []byte(wrongBinding), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := CheckServiceConfig(dir); err == nil {
-			t.Errorf("expected indented closing marker %s with forged binding to be rejected, got nil", name)
-		}
+		assertErrContains(
+			t,
+			CheckServiceConfig(dir),
+			"offline: the provider is not bound to the funnel's project",
+			"indented closing marker "+name,
+		)
 	})
 }
 
@@ -1053,7 +1071,7 @@ FAKE
 `, prefix)
 }
 
-func testPrefixCase(t *testing.T, testName, tfContent string, wantErr bool) {
+func testPrefixCase(t *testing.T, testName, tfContent, wantErrSubstr string) {
 	t.Helper()
 	t.Run(testName, func(t *testing.T) {
 		dir := t.TempDir()
@@ -1061,21 +1079,27 @@ func testPrefixCase(t *testing.T, testName, tfContent string, wantErr bool) {
 			t.Fatal(err)
 		}
 		err := CheckServiceConfig(dir)
-		if wantErr && err == nil {
-			t.Errorf("expected %s to be rejected, got nil", testName)
-		} else if !wantErr && err != nil {
-			t.Errorf("expected %s to be accepted, got: %v", testName, err)
+		if wantErrSubstr == "" {
+			if err != nil {
+				t.Errorf("expected %s to be accepted, got: %v", testName, err)
+			}
+			return
 		}
+		assertErrContains(t, err, wantErrSubstr, testName)
 	})
 }
 
 func TestCheckServiceConfigPrefixEscapeSemantics(t *testing.T) {
 	for _, char := range []string{"$", "%"} {
 		for count := 1; count <= 5; count++ {
-			testPrefixCase(t, fmt.Sprintf("quoted_forged_%s_%d", char, count), quotedPrefixTF(char, count, false), true)
-			testPrefixCase(t, fmt.Sprintf("quoted_valid_%s_%d", char, count), quotedPrefixTF(char, count, true), false)
-			testPrefixCase(t, fmt.Sprintf("heredoc_forged_%s_%d", char, count), heredocPrefixTF(char, count, false), true)
-			testPrefixCase(t, fmt.Sprintf("heredoc_valid_%s_%d", char, count), heredocPrefixTF(char, count, true), false)
+			quotedWant := "offline: the provider is not bound to the funnel's project"
+			if count == 1 {
+				quotedWant = "offline: invalid HCL configuration in "
+			}
+			testPrefixCase(t, fmt.Sprintf("quoted_forged_%s_%d", char, count), quotedPrefixTF(char, count, false), quotedWant)
+			testPrefixCase(t, fmt.Sprintf("quoted_valid_%s_%d", char, count), quotedPrefixTF(char, count, true), "")
+			testPrefixCase(t, fmt.Sprintf("heredoc_forged_%s_%d", char, count), heredocPrefixTF(char, count, false), "offline: the provider is not bound to the funnel's project")
+			testPrefixCase(t, fmt.Sprintf("heredoc_valid_%s_%d", char, count), heredocPrefixTF(char, count, true), "")
 		}
 	}
 }
@@ -1771,7 +1795,7 @@ provider "google" {
 	}
 }
 
-func testSubdirectoryTFFile(t *testing.T, name, subdir, file string) {
+func testSubdirectoryTFFile(t *testing.T, name, subdir, file, wantErr string) {
 	t.Helper()
 	t.Run(name, func(t *testing.T) {
 		dir := t.TempDir()
@@ -1791,27 +1815,28 @@ provider "google" {
 		if err := os.WriteFile(filepath.Join(subDirPath, file), []byte("resource \"a\" {}\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := CheckServiceConfig(dir); err == nil {
-			t.Errorf("expected error for file in subdirectory %s/%s, got nil", subdir, file)
-		}
+		err := CheckServiceConfig(dir)
+		assertErrContains(t, err, wantErr, fmt.Sprintf("file in subdirectory %s/%s", subdir, file))
+		assertErrContains(t, err, file, fmt.Sprintf("file in subdirectory %s/%s", subdir, file))
 	})
 }
 
 func TestCheckServiceConfigRejectsSubdirectoryTFFiles(t *testing.T) {
 	subcases := []struct {
-		name   string
-		subdir string
-		file   string
+		name    string
+		subdir  string
+		file    string
+		wantErr string
 	}{
-		{"tf in sub directory", "sub", "providers.tf"},
-		{"tf in hidden directory", ".hidden", "providers.tf"},
-		{"tofu in sub directory", "sub", "main.tofu"},
-		{"tf in tests directory", "tests", "providers.tf"},
-		{"disguised tftest in tests directory", "tests", ".service.tftest.hcl"},
+		{"tf in sub directory", "sub", "providers.tf", "offline: configuration files in subdirectories are not accepted here:"},
+		{"tf in hidden directory", ".hidden", "providers.tf", "offline: configuration files in subdirectories are not accepted here:"},
+		{"tofu in sub directory", "sub", "main.tofu", "offline: configuration files in subdirectories are not accepted here:"},
+		{"tf in tests directory", "tests", "providers.tf", "offline: only .tftest.hcl, .tfvars, .json, or .md files are accepted in tests/:"},
+		{"disguised tftest in tests directory", "tests", ".service.tftest.hcl", "offline: only .tftest.hcl, .tfvars, .json, or .md files are accepted in tests/:"},
 	}
 
 	for _, sc := range subcases {
-		testSubdirectoryTFFile(t, sc.name, sc.subdir, sc.file)
+		testSubdirectoryTFFile(t, sc.name, sc.subdir, sc.file, sc.wantErr)
 	}
 }
 
@@ -1956,43 +1981,35 @@ func writeTestStream(dir, name string, lines []string) string {
 func testStreamSummaryFailures(t *testing.T, dir string, validP1, validP2 []byte) {
 	t.Helper()
 	// Missing file
-	if err := CheckTestStream(filepath.Join(dir, "nonexistent.jsonl")); err == nil {
-		t.Error("expected error for non-existent file, got nil")
+	if err := CheckTestStream(filepath.Join(dir, "nonexistent.jsonl")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("expected ErrNotExist for non-existent file, got: %v", err)
 	}
 
 	// Malformed JSON line is ignored by parseStreamLine, but summary will be nil
 	malformedPath := filepath.Join(dir, "malformed.jsonl")
 	_ = os.WriteFile(malformedPath, []byte("not-json\n"), 0o600)
-	if err := CheckTestStream(malformedPath); err == nil {
-		t.Error("expected error when summary is missing, got nil")
-	}
+	assertErrContains(t, CheckTestStream(malformedPath), "offline: a mock test failed", "missing summary")
 
 	// Summary failure: status != pass
 	p := writeTestStream(dir, "status_fail.jsonl", []string{
 		`{"type": "test_summary", "test_summary": {"status": "fail", "passed": 9, "failed": 1, "errored": 0}}`,
 		string(validP1), string(validP2),
 	})
-	if err := CheckTestStream(p); err == nil {
-		t.Error("expected error for failed test summary status, got nil")
-	}
+	assertErrContains(t, CheckTestStream(p), "offline: a mock test failed", "failed test summary status")
 
 	// Summary failure: passed < 9
 	p = writeTestStream(dir, "passed_few.jsonl", []string{
 		`{"type": "test_summary", "test_summary": {"status": "pass", "passed": 8, "failed": 0, "errored": 0}}`,
 		string(validP1), string(validP2),
 	})
-	if err := CheckTestStream(p); err == nil {
-		t.Error("expected error for passed < 9, got nil")
-	}
+	assertErrContains(t, CheckTestStream(p), "offline: not every mock test ran", "passed < 9")
 
 	// Summary failure: errored > 0
 	p = writeTestStream(dir, "errored.jsonl", []string{
 		`{"type": "test_summary", "test_summary": {"status": "pass", "passed": 9, "failed": 0, "errored": 1}}`,
 		string(validP1), string(validP2),
 	})
-	if err := CheckTestStream(p); err == nil {
-		t.Error("expected error for errored > 0, got nil")
-	}
+	assertErrContains(t, CheckTestStream(p), "offline: a mock test failed", "errored > 0")
 }
 
 func testStreamResourceFailures(t *testing.T, dir string, validSummary string, validP2 []byte) {
@@ -2002,81 +2019,63 @@ func testStreamResourceFailures(t *testing.T, dir string, validSummary string, v
 	planWithModule["configuration"].(map[string]any)["root_module"].(map[string]any)["module_calls"] = map[string]any{"sub": map[string]any{}}
 	pwModule, _ := json.Marshal(map[string]any{"type": "test_plan", "test_plan": planWithModule})
 	p := writeTestStream(dir, "module_call.jsonl", []string{validSummary, string(pwModule), string(validP2)})
-	if err := CheckTestStream(p); err == nil {
-		t.Error("expected error for module_calls present, got nil")
-	}
+	assertErrContains(t, CheckTestStream(p), "offline: a module, import or data source is not accepted here", "module_calls present")
 
 	// Plan failure: unmanaged resource mode
 	planUnmanaged := makeValidTestPlan("../inputs/example.inputs.json")
 	planUnmanaged["configuration"].(map[string]any)["root_module"].(map[string]any)["resources"].([]any)[0].(map[string]any)["mode"] = "data"
 	pwUnmanaged, _ := json.Marshal(map[string]any{"type": "test_plan", "test_plan": planUnmanaged})
 	p = writeTestStream(dir, "unmanaged.jsonl", []string{validSummary, string(pwUnmanaged), string(validP2)})
-	if err := CheckTestStream(p); err == nil {
-		t.Error("expected error for data resource mode, got nil")
-	}
+	assertErrContains(t, CheckTestStream(p), "offline: a module, import or data source is not accepted here", "data resource mode")
 
 	// Plan failure: unauthorized resource address
 	planBadAddr := makeValidTestPlan("../inputs/example.inputs.json")
 	planBadAddr["configuration"].(map[string]any)["root_module"].(map[string]any)["resources"].([]any)[0].(map[string]any)["address"] = "google_storage_bucket.bad"
 	pwBadAddr, _ := json.Marshal(map[string]any{"type": "test_plan", "test_plan": planBadAddr})
 	p = writeTestStream(dir, "bad_addr.jsonl", []string{validSummary, string(pwBadAddr), string(validP2)})
-	if err := CheckTestStream(p); err == nil {
-		t.Error("expected error for unexpected resource address, got nil")
-	}
+	assertErrContains(t, CheckTestStream(p), "offline: the resource graph is not the declared bff service resource", "unexpected resource address")
 
 	// Plan failure: planned_values resource address mismatch
 	planPVBadAddr := makeValidTestPlan("../inputs/example.inputs.json")
 	planPVBadAddr["planned_values"].(map[string]any)["root_module"].(map[string]any)["resources"].([]any)[0].(map[string]any)["address"] = "google_storage_bucket.bad"
 	pwPVBadAddr, _ := json.Marshal(map[string]any{"type": "test_plan", "test_plan": planPVBadAddr})
 	p = writeTestStream(dir, "pv_bad_addr.jsonl", []string{validSummary, string(pwPVBadAddr), string(validP2)})
-	if err := CheckTestStream(p); err == nil {
-		t.Error("expected error for planned_values resource mismatch, got nil")
-	}
+	assertErrContains(t, CheckTestStream(p), "offline: the planned resource graph is not the declared bff service resource", "planned_values resource mismatch")
 
 	// Plan failure: service missing template
 	planNoTmpl := makeValidTestPlan("../inputs/example.inputs.json")
 	delete(planNoTmpl["configuration"].(map[string]any)["root_module"].(map[string]any)["resources"].([]any)[0].(map[string]any)["expressions"].(map[string]any), "template")
 	pwNoTmpl, _ := json.Marshal(map[string]any{"type": "test_plan", "test_plan": planNoTmpl})
 	p = writeTestStream(dir, "no_tmpl.jsonl", []string{validSummary, string(pwNoTmpl), string(validP2)})
-	if err := CheckTestStream(p); err == nil {
-		t.Error("expected error for missing template expressions, got nil")
-	}
+	assertErrContains(t, CheckTestStream(p), "offline: service template is missing", "missing template expressions")
 
 	// Plan failure: service missing scaling
 	planNoScaling := makeValidTestPlan("../inputs/example.inputs.json")
 	planNoScaling["configuration"].(map[string]any)["root_module"].(map[string]any)["resources"].([]any)[0].(map[string]any)["expressions"].(map[string]any)["template"].([]any)[0].(map[string]any)["scaling"] = []any{}
 	pwNoScaling, _ := json.Marshal(map[string]any{"type": "test_plan", "test_plan": planNoScaling})
 	p = writeTestStream(dir, "no_scaling.jsonl", []string{validSummary, string(pwNoScaling), string(validP2)})
-	if err := CheckTestStream(p); err == nil {
-		t.Error("expected error for missing scaling, got nil")
-	}
+	assertErrContains(t, CheckTestStream(p), "offline: service scaling is missing", "missing scaling")
 
 	// Plan failure: wrong bounds references
 	planWrongBounds := makeValidTestPlan("../inputs/example.inputs.json")
 	planWrongBounds["configuration"].(map[string]any)["root_module"].(map[string]any)["resources"].([]any)[0].(map[string]any)["expressions"].(map[string]any)["template"].([]any)[0].(map[string]any)["scaling"].([]any)[0].(map[string]any)["max_instance_count"] = map[string]any{"references": []any{"wrong"}}
 	pwWrongBounds, _ := json.Marshal(map[string]any{"type": "test_plan", "test_plan": planWrongBounds})
 	p = writeTestStream(dir, "wrong_bounds.jsonl", []string{validSummary, string(pwWrongBounds), string(validP2)})
-	if err := CheckTestStream(p); err == nil {
-		t.Error("expected error for wrong bounds references, got nil")
-	}
+	assertErrContains(t, CheckTestStream(p), "offline: max_instance_count does not derive from the inputs bounds", "wrong bounds references")
 
 	// Plan failure: wrong concurrency references
 	planWrongConc := makeValidTestPlan("../inputs/example.inputs.json")
 	planWrongConc["configuration"].(map[string]any)["root_module"].(map[string]any)["resources"].([]any)[0].(map[string]any)["expressions"].(map[string]any)["template"].([]any)[0].(map[string]any)["max_instance_request_concurrency"] = map[string]any{"references": []any{"wrong"}}
 	pwWrongConc, _ := json.Marshal(map[string]any{"type": "test_plan", "test_plan": planWrongConc})
 	p = writeTestStream(dir, "wrong_conc.jsonl", []string{validSummary, string(pwWrongConc), string(validP2)})
-	if err := CheckTestStream(p); err == nil {
-		t.Error("expected error for wrong concurrency references, got nil")
-	}
+	assertErrContains(t, CheckTestStream(p), "offline: concurrency does not derive from the inputs bounds", "wrong concurrency references")
 
 	// Plan failure: wrong timeout references
 	planWrongTimeout := makeValidTestPlan("../inputs/example.inputs.json")
 	planWrongTimeout["configuration"].(map[string]any)["root_module"].(map[string]any)["resources"].([]any)[0].(map[string]any)["expressions"].(map[string]any)["template"].([]any)[0].(map[string]any)["timeout"] = map[string]any{"references": []any{"wrong"}}
 	pwWrongTimeout, _ := json.Marshal(map[string]any{"type": "test_plan", "test_plan": planWrongTimeout})
 	p = writeTestStream(dir, "wrong_timeout.jsonl", []string{validSummary, string(pwWrongTimeout), string(validP2)})
-	if err := CheckTestStream(p); err == nil {
-		t.Error("expected error for wrong timeout references, got nil")
-	}
+	assertErrContains(t, CheckTestStream(p), "offline: timeout does not derive from the inputs bounds", "wrong timeout references")
 }
 
 func testStreamServingOutputFailures(t *testing.T, dir string, validSummary string, validP2 []byte) {
@@ -2086,54 +2085,42 @@ func testStreamServingOutputFailures(t *testing.T, dir string, validSummary stri
 	planBadOutput["configuration"].(map[string]any)["root_module"].(map[string]any)["outputs"] = map[string]any{"unauthorized": map[string]any{}}
 	pwBadOutput, _ := json.Marshal(map[string]any{"type": "test_plan", "test_plan": planBadOutput})
 	p := writeTestStream(dir, "bad_output.jsonl", []string{validSummary, string(pwBadOutput), string(validP2)})
-	if err := CheckTestStream(p); err == nil {
-		t.Error("expected error for unauthorized output name, got nil")
-	}
+	assertErrContains(t, CheckTestStream(p), "offline: output unauthorized consumes budget alert fields or is not authorized", "unauthorized output name")
 
 	// Plan failure: planned_values unauthorized output name
 	planPVBadOutput := makeValidTestPlan("../inputs/example.inputs.json")
 	planPVBadOutput["planned_values"].(map[string]any)["outputs"] = map[string]any{"unauthorized": map[string]any{}}
 	pwPVBadOutput, _ := json.Marshal(map[string]any{"type": "test_plan", "test_plan": planPVBadOutput})
 	p = writeTestStream(dir, "pv_bad_output.jsonl", []string{validSummary, string(pwPVBadOutput), string(validP2)})
-	if err := CheckTestStream(p); err == nil {
-		t.Error("expected error for planned_values unauthorized output name, got nil")
-	}
+	assertErrContains(t, CheckTestStream(p), "offline: output unauthorized consumes budget alert fields or is not authorized", "planned_values unauthorized output name")
 
 	// Plan failure: serving missing from planned_values
 	planNoServing := makeValidTestPlan("../inputs/example.inputs.json")
 	planNoServing["planned_values"].(map[string]any)["outputs"] = map[string]any{}
 	pwNoServing, _ := json.Marshal(map[string]any{"type": "test_plan", "test_plan": planNoServing})
 	p = writeTestStream(dir, "no_serving.jsonl", []string{validSummary, string(pwNoServing), string(validP2)})
-	if err := CheckTestStream(p); err == nil {
-		t.Error("expected error when serving is missing from planned_values, got nil")
-	}
+	assertErrContains(t, CheckTestStream(p), "offline: output serving missing from planned values", "serving missing from planned_values")
 
 	// Plan failure: serving value is not a map
 	planServingNotMap := makeValidTestPlan("../inputs/example.inputs.json")
 	planServingNotMap["planned_values"].(map[string]any)["outputs"].(map[string]any)["serving"] = map[string]any{"value": "not-a-map"}
 	pwServingNotMap, _ := json.Marshal(map[string]any{"type": "test_plan", "test_plan": planServingNotMap})
 	p = writeTestStream(dir, "serving_not_map.jsonl", []string{validSummary, string(pwServingNotMap), string(validP2)})
-	if err := CheckTestStream(p); err == nil {
-		t.Error("expected error when serving value is not a map, got nil")
-	}
+	assertErrContains(t, CheckTestStream(p), "offline: output serving value is not a map", "serving value not a map")
 
 	// Plan failure: serving output has unauthorized key
 	planExtraKey := makeValidTestPlan("../inputs/example.inputs.json")
 	planExtraKey["planned_values"].(map[string]any)["outputs"].(map[string]any)["serving"].(map[string]any)["value"].(map[string]any)["extra"] = "bad"
 	pwExtraKey, _ := json.Marshal(map[string]any{"type": "test_plan", "test_plan": planExtraKey})
 	p = writeTestStream(dir, "extra_key.jsonl", []string{validSummary, string(pwExtraKey), string(validP2)})
-	if err := CheckTestStream(p); err == nil {
-		t.Error("expected error for extra serving key, got nil")
-	}
+	assertErrContains(t, CheckTestStream(p), "offline: output serving contains unauthorized key: extra", "extra serving key")
 
 	// Plan failure: serving output missing required key
 	planMissingKey := makeValidTestPlan("../inputs/example.inputs.json")
 	delete(planMissingKey["planned_values"].(map[string]any)["outputs"].(map[string]any)["serving"].(map[string]any)["value"].(map[string]any), "revision")
 	pwMissingKey, _ := json.Marshal(map[string]any{"type": "test_plan", "test_plan": planMissingKey})
 	p = writeTestStream(dir, "missing_key.jsonl", []string{validSummary, string(pwMissingKey), string(validP2)})
-	if err := CheckTestStream(p); err == nil {
-		t.Error("expected error for missing serving key, got nil")
-	}
+	assertErrContains(t, CheckTestStream(p), "offline: output serving missing required key: revision", "missing serving key")
 }
 
 func testStreamProviderAndBudgetFailures(t *testing.T, dir string, validSummary string, validP1, validP2 []byte) {
@@ -2143,60 +2130,46 @@ func testStreamProviderAndBudgetFailures(t *testing.T, dir string, validSummary 
 	planBudgetLeak["planned_values"].(map[string]any)["outputs"].(map[string]any)["serving"].(map[string]any)["value"].(map[string]any)["revision"] = "budget_alert_amount_leaked"
 	pwBudgetLeak, _ := json.Marshal(map[string]any{"type": "test_plan", "test_plan": planBudgetLeak})
 	p := writeTestStream(dir, "budget_leak.jsonl", []string{validSummary, string(pwBudgetLeak), string(validP2)})
-	if err := CheckTestStream(p); err == nil {
-		t.Error("expected error for budget alert string in serving output, got nil")
-	}
+	assertErrContains(t, CheckTestStream(p), "offline: output serving consumes budget alert fields", "budget alert string in serving output")
 
 	// Plan failure: provider project not bound
 	planBadProj := makeValidTestPlan("../inputs/example.inputs.json")
 	planBadProj["configuration"].(map[string]any)["provider_config"].(map[string]any)["google"].(map[string]any)["expressions"].(map[string]any)["project"] = map[string]any{"references": []any{"unbound"}}
 	pwBadProj, _ := json.Marshal(map[string]any{"type": "test_plan", "test_plan": planBadProj})
 	p = writeTestStream(dir, "bad_proj.jsonl", []string{validSummary, string(pwBadProj), string(validP2)})
-	if err := CheckTestStream(p); err == nil {
-		t.Error("expected error for unbound provider project, got nil")
-	}
+	assertErrContains(t, CheckTestStream(p), "offline: the provider is not bound to the funnel's project", "unbound provider project")
 
 	// Plan failure: provider region not bound
 	planBadReg := makeValidTestPlan("../inputs/example.inputs.json")
 	planBadReg["configuration"].(map[string]any)["provider_config"].(map[string]any)["google"].(map[string]any)["expressions"].(map[string]any)["region"] = map[string]any{"references": []any{"unbound"}}
 	pwBadReg, _ := json.Marshal(map[string]any{"type": "test_plan", "test_plan": planBadReg})
 	p = writeTestStream(dir, "bad_reg.jsonl", []string{validSummary, string(pwBadReg), string(validP2)})
-	if err := CheckTestStream(p); err == nil {
-		t.Error("expected error for unbound provider region, got nil")
-	}
+	assertErrContains(t, CheckTestStream(p), "offline: the provider is not bound to the funnel's region", "unbound provider region")
 
 	// Plan failure: serving outputs vary between example and budget plans
 	planBudgetDiff := makeValidTestPlan("../inputs/budget.inputs.json")
 	planBudgetDiff["planned_values"].(map[string]any)["outputs"].(map[string]any)["serving"].(map[string]any)["value"].(map[string]any)["port"] = 9090
 	pwBudgetDiff, _ := json.Marshal(map[string]any{"type": "test_plan", "test_plan": planBudgetDiff})
 	p = writeTestStream(dir, "variance.jsonl", []string{validSummary, string(validP1), string(pwBudgetDiff)})
-	if err := CheckTestStream(p); err == nil {
-		t.Error("expected error when serving outputs vary between plans, got nil")
-	}
+	assertErrContains(t, CheckTestStream(p), "offline: output serving varies under budget alert changes", "serving outputs vary between plans")
 }
 
 func testStreamComparisonFailures(t *testing.T, dir string, validSummary string, validP1, validP2 []byte) {
 	t.Helper()
 	// Plan failure: missing budget comparison plan
 	pMissingBudget := writeTestStream(dir, "missing_budget.jsonl", []string{validSummary, string(validP1)})
-	if err := CheckTestStream(pMissingBudget); err == nil {
-		t.Error("expected error when budget plan is missing, got nil")
-	}
+	assertErrContains(t, CheckTestStream(pMissingBudget), "offline: required comparison plan missing (example or budget)", "missing budget plan")
 
 	// Plan failure: missing example comparison plan
 	pMissingExample := writeTestStream(dir, "missing_example.jsonl", []string{validSummary, string(validP2)})
-	if err := CheckTestStream(pMissingExample); err == nil {
-		t.Error("expected error when example plan is missing, got nil")
-	}
+	assertErrContains(t, CheckTestStream(pMissingExample), "offline: required comparison plan missing (example or budget)", "missing example plan")
 
 	// Plan failure: planned resource bounds vary between example and budget plans
 	planResDiff := makeValidTestPlan("../inputs/budget.inputs.json")
 	planResDiff["planned_values"].(map[string]any)["root_module"].(map[string]any)["resources"].([]any)[0].(map[string]any)["values"].(map[string]any)["template"].([]any)[0].(map[string]any)["scaling"].([]any)[0].(map[string]any)["max_instance_count"] = 10
 	pwResDiff, _ := json.Marshal(map[string]any{"type": "test_plan", "test_plan": planResDiff})
 	pResDiff := writeTestStream(dir, "res_diff.jsonl", []string{validSummary, string(validP1), string(pwResDiff)})
-	if err := CheckTestStream(pResDiff); err == nil {
-		t.Error("expected error when planned resource bounds vary between plans, got nil")
-	}
+	assertErrContains(t, CheckTestStream(pResDiff), "offline: planned resource bounds vary under budget alert changes", "planned resource bounds vary")
 }
 
 func testStreamServingFailures(t *testing.T, dir string, validSummary string, validP1, validP2 []byte) {
@@ -2303,25 +2276,42 @@ provider {
 
 func testTofuFlagsAndCommands(t *testing.T) {
 	t.Helper()
-	// isGlobalTofuFlag
-	flags := []string{"-chdir=/path", "-no-color", "-help", "--help", "-h", "-version", "-v", "--version", "-other", "not-a-flag"}
-	for _, f := range flags {
-		_ = isGlobalTofuFlag(f)
+	flagCases := []struct {
+		arg  string
+		want bool
+	}{
+		{"-chdir=/path", true}, {"-no-color", true}, {"-help", true}, {"--help", true}, {"-h", true},
+		{"-version", true}, {"-v", true}, {"--version", true}, {"-other", true},
+		{"not-a-flag", false}, {"", false},
+	}
+	for _, tc := range flagCases {
+		if got := isGlobalTofuFlag(tc.arg); got != tc.want {
+			t.Errorf("isGlobalTofuFlag(%q) = %v, want %v", tc.arg, got, tc.want)
+		}
 	}
 
-	// isTofuSeparator
-	seps := []string{";", "&&", "||", "|", "&", "other"}
-	for _, s := range seps {
-		_ = isTofuSeparator(s)
+	sepCases := []struct {
+		field string
+		want  bool
+	}{
+		{";", true}, {"&&", true}, {"||", true}, {"|", true}, {"&", true},
+		{"other", false}, {"", false},
+	}
+	for _, tc := range sepCases {
+		if got := isTofuSeparator(tc.field); got != tc.want {
+			t.Errorf("isTofuSeparator(%q) = %v, want %v", tc.field, got, tc.want)
+		}
 	}
 
-	// parseTofuCommands with comment and separators
 	cmds := parseTofuCommands("tofu -chdir=/foo init -input=false && tofu apply -auto-approve /path/plan.tfplan # trailing comment")
-	if len(cmds) != 2 {
-		t.Errorf("expected 2 tofu commands, got %d", len(cmds))
+	wantCmds := []tofuInvocation{
+		{globalFlags: []string{"-chdir=/foo"}, subcommand: "init", args: []string{"-input=false"}},
+		{subcommand: "apply", args: []string{"-auto-approve", "/path/plan.tfplan"}},
+	}
+	if !reflect.DeepEqual(cmds, wantCmds) {
+		t.Errorf("parseTofuCommands got %#v, want %#v", cmds, wantCmds)
 	}
 
-	// parseTofuCommands comment-only line
 	if cmdsNone := parseTofuCommands("# only a comment"); len(cmdsNone) != 0 {
 		t.Errorf("expected 0 commands for comment line, got %d", len(cmdsNone))
 	}
@@ -2329,32 +2319,35 @@ func testTofuFlagsAndCommands(t *testing.T) {
 
 func testTofuInitAndApply(t *testing.T) {
 	t.Helper()
-	// checkTofuInitCmd edge cases
-	if err := checkTofuInitCmd(tofuInvocation{subcommand: "init", globalFlags: []string{"-chdir=/unreviewed"}}); err == nil {
-		t.Error("expected error for unreviewed chdir in init, got nil")
-	}
-	if err := checkTofuInitCmd(tofuInvocation{subcommand: "init", args: []string{"-backend=false"}}); err == nil {
-		t.Error("expected error for missing -input=false in init, got nil")
-	}
+	assertErrContains(
+		t,
+		checkTofuInitCmd(tofuInvocation{subcommand: "init", globalFlags: []string{"-chdir=/unreviewed"}}),
+		"offline: tofu init must not contain global flags in apply step",
+		"unreviewed chdir in init",
+	)
+	assertErrContains(
+		t,
+		checkTofuInitCmd(tofuInvocation{subcommand: "init", args: []string{"-backend=false"}}),
+		"offline: tofu init must accept only exact arguments -input=false -lockfile=readonly",
+		"missing -input=false in init",
+	)
 
-	// checkTofuApplyCmd edge cases
-	if err := checkTofuApplyCmd(tofuInvocation{subcommand: "apply", globalFlags: []string{"-chdir=/unreviewed"}}); err == nil {
-		t.Error("expected error for unreviewed chdir in apply, got nil")
-	}
-	if err := checkTofuApplyCmd(tofuInvocation{subcommand: "apply", args: []string{"-auto-approve"}}); err == nil {
-		t.Error("expected error for missing -input=false in apply, got nil")
-	}
-	if err := checkTofuApplyCmd(tofuInvocation{subcommand: "apply", args: []string{"-input=false"}}); err == nil {
-		t.Error("expected error for missing -auto-approve in apply, got nil")
-	}
-	if err := checkTofuApplyCmd(tofuInvocation{subcommand: "apply", args: []string{"-input=false", "-auto-approve"}}); err == nil {
-		t.Error("expected error for missing plan argument in apply, got nil")
+	applyErr := "offline: tofu apply must accept only exact arguments -input=false -auto-approve /workspace/plan.tfplan"
+	for _, tc := range []struct {
+		desc string
+		inv  tofuInvocation
+	}{
+		{"unreviewed chdir in apply", tofuInvocation{subcommand: "apply", globalFlags: []string{"-chdir=/unreviewed"}}},
+		{"missing -input=false in apply", tofuInvocation{subcommand: "apply", args: []string{"-auto-approve"}}},
+		{"missing -auto-approve in apply", tofuInvocation{subcommand: "apply", args: []string{"-input=false"}}},
+		{"missing plan argument in apply", tofuInvocation{subcommand: "apply", args: []string{"-input=false", "-auto-approve"}}},
+	} {
+		assertErrContains(t, checkTofuApplyCmd(tc.inv), applyErr, tc.desc)
 	}
 }
 
 func testTofuCopyAndEnvAndScript(t *testing.T) {
 	t.Helper()
-	// checkCopyOverwrite edge cases
 	if !checkCopyOverwrite([]string{"cp", "/foo", "/workspace/plan.tfplan"}, 0) {
 		t.Error("expected true for cp overwriting plan")
 	}
@@ -2365,24 +2358,23 @@ func testTofuCopyAndEnvAndScript(t *testing.T) {
 		t.Error("expected false for echo")
 	}
 
-	// checkNoEnvOverride edge cases
-	if err := checkNoEnvOverride("export TF_CLI_ARGS_apply=-lock=false"); err == nil {
-		t.Error("expected error for TF_CLI_ARGS_apply, got nil")
-	}
-	if err := checkNoEnvOverride("export TF_VAR_foo=bar"); err == nil {
-		t.Error("expected error for TF_VAR_foo, got nil")
-	}
+	assertErrContains(t, checkNoEnvOverride("export TF_CLI_ARGS_apply=-lock=false"), "offline: apply step must not set or export TF_CLI_ARGS_apply", "TF_CLI_ARGS_apply")
+	assertErrContains(t, checkNoEnvOverride("export TF_VAR_foo=bar"), "offline: apply step must not set or export TF_VAR_foo", "TF_VAR_foo")
 
-	// ValidateApplyStepScript with forbidden commands
-	badScripts := []string{
-		"unauthorized_command /workspace/plan.tfplan",
-		"tofu plan",
-		"curl http://malicious",
+	badScripts := []struct {
+		script  string
+		wantErr string
+	}{
+		{"unauthorized_command /workspace/plan.tfplan", `offline: unsupported command "unauthorized_command" in apply step`},
+		{"tofu plan", "offline: apply step must verify plan digest with sha256sum --strict -c -"},
+		{
+			"set -o pipefail\n[[ ! -e /workspace/cancelled ]] || exit 0\nprintf '%s  /workspace/plan.tfplan\\n' \"${_APPROVED_PLAN_SHA256}\" | sha256sum --strict -c -\nif [[ -f /workspace/plan.tfplan.sha256 ]]; then\n  sha256sum --strict -c /workspace/plan.tfplan.sha256\n  grep -Fq \"${_APPROVED_PLAN_SHA256}\" /workspace/plan.tfplan.sha256 || exit 1\nfi\ntofu init -input=false -lockfile=readonly\ntofu plan\n",
+			"offline: apply step must not invoke tofu plan",
+		},
+		{"curl http://malicious", `offline: unsupported command "curl" in apply step`},
 	}
 	for _, bs := range badScripts {
-		if err := ValidateApplyStepScript(bs); err == nil {
-			t.Errorf("expected error for bad script %q, got nil", bs)
-		}
+		assertErrContains(t, ValidateApplyStepScript(bs.script), bs.wantErr, fmt.Sprintf("bad script %q", bs.script))
 	}
 }
 
@@ -2489,9 +2481,9 @@ provider "google" {
 		if err := os.WriteFile(filepath.Join(nested, filename), []byte("resource \"a\" {}\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := CheckServiceConfig(dir); err == nil {
-			t.Errorf("expected error for %s in tests/, got nil", filename)
-		}
+		err := CheckServiceConfig(dir)
+		assertErrContains(t, err, "offline: only .tftest.hcl, .tfvars, .json, or .md files are accepted in tests/:", filename+" in tests/")
+		assertErrContains(t, err, filename, filename+" in tests/")
 	})
 }
 
@@ -2622,9 +2614,7 @@ func testPlanBoundsWiringEdgeCases(t *testing.T) {
 			},
 		},
 	}
-	if err := checkScalingBounds(badScalingExpr); err == nil {
-		t.Error("expected error when scaling references budget_alert, got nil")
-	}
+	assertErrContains(t, checkScalingBounds(badScalingExpr), "offline: max_instance_count must not depend on budget alert fields", "scaling references budget_alert")
 
 	badWiring := map[string]any{
 		"address": "google_cloud_run_v2_service.bff",
@@ -2648,13 +2638,8 @@ func testPlanBoundsWiringEdgeCases(t *testing.T) {
 			},
 		},
 	}
-	if err := checkBFFServiceWiring(badWiring); err == nil {
-		t.Error("expected error when wiring references budget_alert, got nil")
-	}
-
-	if err := verifyBudgetWitnessInvariance(nil); err == nil {
-		t.Errorf("expected error when budget witness missing, got nil")
-	}
+	assertErrContains(t, checkBFFServiceWiring(badWiring), "offline: bounds must not depend on budget alert fields", "wiring references budget_alert")
+	assertErrContains(t, verifyBudgetWitnessInvariance(nil), "offline: required comparison plan missing (example or budget)", "missing budget witness")
 }
 
 func testNestedReferencesEdgeCases(t *testing.T) {
