@@ -203,6 +203,7 @@ export function checkLoadedImage(value, identity, { allowManifestDigest = false 
     rootfs: { Type: "layers", Layers: identity.diffIDs },
   };
   if (!isDeepStrictEqual(actual, expected)) throw new Error("loaded image identity mismatch");
+  return actual;
 }
 export const emptyAssets = {
   "/web": "ro,noexec,nosuid,nodev,size=1m,mode=0555",
@@ -254,6 +255,7 @@ export function checkContainer(
     expected.runId = owner.runId;
   }
   if (!isDeepStrictEqual(actual, expected)) throw new Error("container runtime contract mismatch");
+  return actual;
 }
 export function checkReady(event, port) {
   const addr = event.addr;

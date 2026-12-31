@@ -55,8 +55,27 @@ function container() {
   };
 }
 test("exact loaded configuration and unmounted non-root container readbacks pass", () => {
-  checkLoadedImage(image(), identity);
-  checkContainer(container(), identity, owner, false);
+  assert.deepEqual(checkLoadedImage(image(), identity), {
+    id: identity.configDigest,
+    os: "linux",
+    architecture: "amd64",
+    process: { user: "65532:65532", entrypoint: ["/bff"], command: [] },
+    rootfs: { Type: "layers", Layers: identity.diffIDs },
+  });
+  assert.deepEqual(checkContainer(container(), identity, owner, false), {
+    id: owner.cid,
+    name: "/" + owner.name,
+    image: identity.configDigest,
+    owner: owner.label,
+    process: { user: "65532:65532", entrypoint: ["/bff"], command: [] },
+    network: "host",
+    readonly: true,
+    capDrop: ["ALL"],
+    security: ["no-new-privileges"],
+    binds: [],
+    tmpfs: {},
+    mounts: [],
+  });
 });
 for (const [name, mutate] of [
   [
@@ -141,7 +160,9 @@ for (const [name, mutate] of [
 test("the missing-assets control permits only its declared empty tmpfs", () => {
   const v = container();
   v.HostConfig.Tmpfs = { "/web": "ro,noexec,nosuid,nodev,size=1m,mode=0555" };
-  checkContainer(v, identity, owner, true);
+  assert.deepEqual(checkContainer(v, identity, owner, true).tmpfs, {
+    "/web": "ro,noexec,nosuid,nodev,size=1m,mode=0555",
+  });
   v.HostConfig.Tmpfs["/elsewhere"] = "ro";
   assert.throws(() => checkContainer(v, identity, owner, true), /container runtime contract/);
 });
@@ -203,7 +224,7 @@ test("checkContainer enforces run-ownership label when runId is declared", () =>
   const withRun = { ...owner, runId: "run-123" };
   const c = container();
   c.Config.Labels["bff-template.runtime-run"] = "run-123";
-  checkContainer(c, identity, withRun, false);
+  assert.equal(checkContainer(c, identity, withRun, false).runId, "run-123");
   c.Config.Labels["bff-template.runtime-run"] = "foreign-run";
   assert.throws(() => checkContainer(c, identity, withRun, false), /container runtime contract/);
 });
@@ -358,9 +379,12 @@ test("containerd image-store readbacks bind to manifestDigest + Descriptor and r
     Id: manifestDigest,
     Descriptor: { digest: manifestDigest },
   };
-  checkLoadedImage(loaded, identity, { allowManifestDigest: true });
+  assert.equal(
+    checkLoadedImage(loaded, identity, { allowManifestDigest: true }).id,
+    manifestDigest,
+  );
   const c = { ...container(), Image: manifestDigest };
-  checkContainer(c, identity, owner, false, manifestDigest);
+  assert.equal(checkContainer(c, identity, owner, false, manifestDigest).image, manifestDigest);
 
   assert.throws(() => checkLoadedImage(loaded, identity), /loaded image identity/);
   assert.throws(

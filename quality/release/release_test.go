@@ -69,7 +69,10 @@ func wants(t *testing.T, text string, parts ...string) {
 
 func TestNoChangeSaysSo(t *testing.T) {
 	text := notes(t, tree(t, "1", catalogText, rulesText), tree(t, "2", catalogText, rulesText))
-	wants(t, text, "1 to 2", "No rule changed")
+	want := "# Rule changes: 1 to 2\n\nNo rule changed.\n"
+	if text != want {
+		t.Fatalf("no-change notes:\ngot:\n%s\nwant:\n%s", text, want)
+	}
 }
 
 // The case a list of ids could not see: the id stays, and what it bans changes.
@@ -85,7 +88,12 @@ func TestAChangeInsideAnExistingDefinitionIsVisible(t *testing.T) {
 
 func TestAMessageChangeIsVisible(t *testing.T) {
 	changed := strings.Replace(rulesText, `"first"`, `"the first"`, 1)
-	wants(t, notes(t, tree(t, "1", catalogText, rulesText), tree(t, "2", catalogText, changed)), "`checks/rules.go` changed")
+	text := notes(t, tree(t, "1", catalogText, rulesText), tree(t, "2", catalogText, changed))
+	wants(t, text, "| `ban` | `checks/rules.go` changed | a definition line was removed or replaced |",
+		"- {\"S001\", \"first\", re(`one`)},", "+ {\"S001\", \"the first\", re(`one`)},")
+	if strings.Contains(text, "`other`") {
+		t.Errorf("a rule that did not change is listed:\n%s", text)
+	}
 }
 
 func TestAnAddedLineIsNotFlagged(t *testing.T) {
@@ -107,7 +115,7 @@ func TestATestFileIsNotADefinition(t *testing.T) {
 
 func TestRulesAddedAndRemoved(t *testing.T) {
 	added := catalogText + `checks { id: "new" definition: "adapters/native.sh" stages: [STAGE_FULL] command: ["z"] }`
-	wants(t, notes(t, tree(t, "1", catalogText, rulesText), tree(t, "2", added, rulesText)), "| `new` | added |")
+	wants(t, notes(t, tree(t, "1", catalogText, rulesText), tree(t, "2", added, rulesText)), "| `new` | added |  |")
 	wants(t, notes(t, tree(t, "1", added, rulesText), tree(t, "2", catalogText, rulesText)), "| `new` | removed | the rule is gone |")
 }
 

@@ -89,7 +89,7 @@ def valid_plan(image: str = IMAGE, action: str = "update", bucket: str = NOTES_B
 
 class PlanGuardTests(unittest.TestCase):
     def test_valid_forward_and_rollback_plans_pass(self):
-        plan_guard.check(
+        forward = plan_guard.check(
             valid_plan(IMAGE, "create"),
             IMAGE,
             PROJECT,
@@ -99,7 +99,17 @@ class PlanGuardTests(unittest.TestCase):
             expected_runtime_sa=RUNTIME_SA,
             expected_notes_bucket=NOTES_BUCKET,
         )
-        plan_guard.check(
+        assert forward == {
+            "image": IMAGE,
+            "project": PROJECT,
+            "region": REGION,
+            "service": SERVICE,
+            "runtime_sa": RUNTIME_SA,
+            "notes_bucket": NOTES_BUCKET,
+            "mutations": {"google_cloud_run_v2_service.bff": ["create"]},
+            "owner_services": [],
+        }
+        rollback = plan_guard.check(
             valid_plan(PREV_IMAGE, "update"),
             PREV_IMAGE,
             PROJECT,
@@ -109,6 +119,16 @@ class PlanGuardTests(unittest.TestCase):
             expected_runtime_sa=RUNTIME_SA,
             expected_notes_bucket=NOTES_BUCKET,
         )
+        assert rollback == {
+            "image": PREV_IMAGE,
+            "project": PROJECT,
+            "region": REGION,
+            "service": SERVICE,
+            "runtime_sa": RUNTIME_SA,
+            "notes_bucket": NOTES_BUCKET,
+            "mutations": {"google_cloud_run_v2_service.bff": ["update"]},
+            "owner_services": [],
+        }
 
     def test_rejects_delete_or_replace(self):
         plan = valid_plan()
@@ -425,7 +445,7 @@ class ExecuteApprovalTests(unittest.TestCase):
 
     def test_verify_approval_accepts_exact_native_approval(self):
         b = self._valid_build()
-        execute.verify_approval(
+        verified = execute.verify_approval(
             b,
             PROJECT,
             "build-1",
@@ -433,6 +453,14 @@ class ExecuteApprovalTests(unittest.TestCase):
             b["serviceAccount"],
             ["approver@example.invalid"],
         )
+        assert verified == {
+            "project_id": PROJECT,
+            "build_id": "build-1",
+            "trigger_id": b["buildTriggerId"],
+            "service_account": b["serviceAccount"],
+            "approver_account": "approver@example.invalid",
+            "approval_time": "2026-11-21T00:00:00Z",
+        }
 
     def test_verify_approval_rejects_tampered_fields(self):
         base = self._valid_build()
