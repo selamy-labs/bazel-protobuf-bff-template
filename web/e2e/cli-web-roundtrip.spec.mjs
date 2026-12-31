@@ -902,6 +902,7 @@ test("session change invalidates suspended digest and cancels in-flight create R
   await expect(page.getByTestId("note")).toHaveCount(0);
 
   // 2. Sign out while CreateNote RPC is in flight: response is ignored and form stays clear.
+  await page.clock.pauseAt(Date.now());
   await page.getByLabel("Title").fill("Inflight cancelled");
   await page.getByLabel("Body").fill("signout mid-rpc");
   await page.getByRole("button", { name: "Create note" }).click();
@@ -935,6 +936,7 @@ test("delayed create response preserves intervening draft edits", async ({ page,
     await route.fulfill({ response });
   });
 
+  await page.clock.pauseAt(Date.now());
   await page.getByLabel("Title").fill("Delayed reply");
   await page.getByLabel("Body").fill("first submission");
   await page.getByRole("button", { name: "Create note" }).click();

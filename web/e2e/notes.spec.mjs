@@ -137,10 +137,12 @@ test("a newer open supersedes a hanging one, whose outcome never shows", async (
   await createNote(notes, "kept", "the newer result");
   const name = await notes.getByTestId("note-name").textContent();
   await identify(notes, "fault-hang");
+  await notes.clock.pauseAt(Date.now());
   await openNote(notes, name);
   await expect(notes.getByTestId("loading")).toBeVisible();
   await identify(notes, "ana");
   await openNote(notes, name);
+  await notes.clock.resume();
   await expect(notes.getByTestId("note-body")).toHaveText("the newer result");
   // Past the hanging call's deadline, the page still shows the newer result and no failure.
   await notes.waitForTimeout(2500);
