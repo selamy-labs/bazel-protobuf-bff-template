@@ -79,9 +79,12 @@ func RunDurable(t *testing.T, newStorage func(t *testing.T) func() ports.Store) 
 		reopened, want := seed(t)
 
 		// Act
-		got, _ := reopened.Get(context.Background(), "ana", "n1")
+		got, err := reopened.Get(context.Background(), "ana", "n1")
 
 		// Assert
+		if err != nil {
+			t.Fatalf("after restart lookup error: got %v; want nil", err)
+		}
 		if got != want {
 			t.Fatalf("after restart note: got %+v; want %+v", got, want)
 		}
@@ -152,9 +155,12 @@ func readsBack(t *testing.T, open func(t *testing.T) ports.Store) {
 		}
 
 		// Act
-		got, _ := store.Get(ctx, "ana", "n1")
+		got, err := store.Get(ctx, "ana", "n1")
 
 		// Assert
+		if err != nil {
+			t.Fatalf("read back error: got %v; want nil", err)
+		}
 		if got != note {
 			t.Fatalf("read back note: got %+v; want %+v", got, note)
 		}
@@ -226,9 +232,12 @@ func sameIDTwoOwners(t *testing.T, open func(t *testing.T) ports.Store) {
 			store := seedBoth(t)
 
 			// Act
-			got, _ := store.Get(context.Background(), targetOwner, "shared")
+			got, err := store.Get(context.Background(), targetOwner, "shared")
 
 			// Assert
+			if err != nil {
+				t.Fatalf("%s lookup error: got %v; want nil", targetOwner, err)
+			}
 			if got.Title != targetOwner {
 				t.Fatalf("%s title: got %q; want %q", targetOwner, got.Title, targetOwner)
 			}
@@ -268,9 +277,12 @@ func putReplaces(t *testing.T, open func(t *testing.T) ports.Store) {
 		store := seedOverwrite(t)
 
 		// Act
-		got, _ := store.Get(context.Background(), "ana", "n1")
+		got, err := store.Get(context.Background(), "ana", "n1")
 
 		// Assert
+		if err != nil {
+			t.Fatalf("after overwrite lookup error: got %v; want nil", err)
+		}
 		if got.Title != "second" {
 			t.Fatalf("after overwrite title: got %q; want %q", got.Title, "second")
 		}
@@ -373,7 +385,9 @@ func canceledPutStoresNoNote(t *testing.T, open func(t *testing.T) ports.Store) 
 	store := open(t)
 	canceledCtx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_ = store.Put(canceledCtx, ports.Note{Owner: "ana", ID: "n1"})
+	if putErr := store.Put(canceledCtx, ports.Note{Owner: "ana", ID: "n1"}); !errors.Is(putErr, context.Canceled) {
+		t.Fatalf("canceled put error: got %v; want %v", putErr, context.Canceled)
+	}
 
 	// Act
 	_, err := store.Get(context.Background(), "ana", "n1")
@@ -429,9 +443,12 @@ func pathLikeNames(t *testing.T, open func(t *testing.T) ports.Store) {
 			store := seedAll(t)
 
 			// Act
-			got, _ := store.Get(context.Background(), tc.owner, tc.id)
+			got, err := store.Get(context.Background(), tc.owner, tc.id)
 
 			// Assert
+			if err != nil {
+				t.Fatalf("%s lookup error: got %v; want nil", tc.name, err)
+			}
 			if got.Title != tc.title {
 				t.Fatalf("%s title: got %q; want %q", tc.name, got.Title, tc.title)
 			}
@@ -490,8 +507,10 @@ func putAcceptsAdmissibleNoteProperty(t *testing.T, open func(t *testing.T) port
 
 func putGetRoundTripPreservesNoteProperty(t *testing.T, open func(t *testing.T) ports.Store) {
 	checkAdmissibleNoteProperty(t, open, "put/get round-trip", func(ctx context.Context, store ports.Store, sample admissibleNote) bool {
-		_ = store.Put(ctx, sample.note)
-		got, _ := store.Get(ctx, sample.note.Owner, sample.note.ID)
-		return got == sample.note
+		if err := store.Put(ctx, sample.note); err != nil {
+			return false
+		}
+		got, err := store.Get(ctx, sample.note.Owner, sample.note.ID)
+		return err == nil && got == sample.note
 	})
 }

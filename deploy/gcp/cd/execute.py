@@ -35,7 +35,7 @@ def sha(path: Path) -> str:
 
 def verify_approval(
     build: dict, project: str, build_id: str, trigger_id: str, account: str, approvers: list[str]
-) -> None:
+) -> dict[str, str]:
     """Confirm Cloud Build native human approval matches trigger, deployer SA, and reviewer list."""
     approval = build.get("approval") or {}
     result = approval.get("result") or {}
@@ -52,6 +52,14 @@ def verify_approval(
         and bool(result.get("approvalTime")),
         "approved human evidence missing",
     )
+    return {
+        "project_id": project,
+        "build_id": build_id,
+        "trigger_id": trigger_id,
+        "service_account": account,
+        "approver_account": str(result["approverAccount"]),
+        "approval_time": str(result["approvalTime"]),
+    }
 
 
 def unpack(archive: Path, target: Path) -> None:

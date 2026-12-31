@@ -66,17 +66,20 @@ def _collect_mutations(managed: list[dict], bff_target: ServiceTarget) -> dict[s
 
 def _verify_scope(
     managed: list[dict], expected_changes: dict[str, list[str]] | None, bff_target: ServiceTarget
-) -> None:
+) -> dict[str, list[str]] | None:
+    actual: dict[str, list[str]] | None = None
     if expected_changes is not None:
         if not isinstance(expected_changes, dict) or not expected_changes:
             raise ValueError("expected mutation scope must be a nonempty address/action map")
-        if _collect_mutations(managed, bff_target) != expected_changes:
+        actual = _collect_mutations(managed, bff_target)
+        if actual != expected_changes:
             raise ValueError("plan mutation scope differs from the reviewed address/action map")
     if any(
         "delete" in (r.get("change") or {}).get("actions", []) and not _is_legacy_public_invoker_delete(r, bff_target)
         for r in managed
     ):
         raise ValueError("plan contains a delete or replacement")
+    return actual
 
 
 def _verify_service_target(change: dict, project: str, region: str, service: str) -> dict:
@@ -268,7 +271,7 @@ def check(
     expected_runtime_sa: str | None = None,
     expected_notes_bucket: str | None = None,
     owner_services: set[str] | None = None,
-) -> None:
+) -> dict[str, object]:
     """Verify exact target, approved image digest, runtime SA, bucket binding, and unconditional Row 95 IAM lock."""
     if not IMAGE.fullmatch(image):
         raise ValueError("expected image must be digest-pinned")
@@ -277,7 +280,7 @@ def check(
         raise ValueError("plan lacks resource changes")
     managed = [r for r in changes if r.get("mode") == "managed"]
     bff_target = (project, region, service)
-    _verify_scope(managed, expected_changes, bff_target)
+    mutations = _verify_scope(managed, expected_changes, bff_target)
     bff_services, discovered_owners = _collect_cloud_run_services(managed, bff_target)
     if len(bff_services) != 1:
         raise ValueError("plan must contain exactly one Cloud Run service")
@@ -287,6 +290,16 @@ def check(
         raise ValueError(f"BFF service {service} must set invoker_iam_disabled = true, INGRESS_TRAFFIC_ALL, no IAP")
     resolved_sa = _verify_runtime_container(after, image, expected_runtime_sa, expected_notes_bucket)
     _verify_owner_lock(managed, bff_target, resolved_sa, discovered_owners, set(owner_services or set()))
+    return {
+        "image": image,
+        "project": project,
+        "region": region,
+        "service": service,
+        "runtime_sa": resolved_sa,
+        "notes_bucket": expected_notes_bucket,
+        "mutations": mutations,
+        "owner_services": sorted(target[2] for target in discovered_owners),
+    }
 
 
 def main() -> None:

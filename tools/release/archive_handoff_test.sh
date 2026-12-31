@@ -5,7 +5,7 @@ set -euo pipefail
 S="$PWD/$1"; T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.com GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.com
 git init -q -b main "$T/r"; (cd "$T/r" && printf 'one\n' >a.txt && git add . && git commit -q -m one)
-commit="$(git -C "$T/r" rev-parse HEAD)"; failures=0; mkdir -p "$T/rec"
+commit="$(git -C "$T/r" rev-parse HEAD)"; tree="$(git -C "$T/r" rev-parse 'HEAD^{tree}')"; failures=0; mkdir -p "$T/rec"
 ok() { echo "ok   $1"; }
 fail() { echo "FAIL $1"; failures=$((failures + 1)); }
 check() { local name="$1"; shift; if "$@"; then ok "$name"; else fail "$name"; fi; }
@@ -20,7 +20,10 @@ rec="$(records | head -1)"
 check "a verified archive exits 0" test "$rc" == 0
 check "a verified archive leaves a record" test -n "$rec"
 check "the record names the commit" grep -q "\"commit\":\"$commit\"" "$rec"
+check "the record names the tree" grep -q "\"tree\":\"$tree\"" "$rec"
 check "the record names a bundle hash" grep -qE '"bundle_sha256":"[0-9a-f]{64}"' "$rec"
 check "the record authorizes nothing" grep -q 'not authorized by this record' "$rec"
-check "the recorded hash is the bundle's" test "$(sha256sum "$(field bundle "$rec")" | cut -d' ' -f1)" == "$(field bundle_sha256 "$rec")"
+bundle_path="$(field bundle "$rec")"
+check "the recorded bundle exists" test -f "$bundle_path"
+check "the recorded hash is the bundle's" test "$(sha256sum "$bundle_path" | cut -d' ' -f1)" == "$(field bundle_sha256 "$rec")"
 echo "handoff controls: $failures failures"; exit "$failures"

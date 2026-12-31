@@ -348,8 +348,12 @@ func corrupt(t *testing.T, source string, change func([]byte) []byte) {
 	if err := os.WriteFile(path, change(data), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := load(root); err == nil {
+	_, err = load(root)
+	if err == nil {
 		t.Fatal("a layer that does not match its digest was accepted")
+	}
+	if !strings.Contains(err.Error(), loaded.layer.Digest) || !strings.Contains(err.Error(), "content hashes to") {
+		t.Fatalf("unexpected corruption error: got %v; want digest mismatch for %s", err, loaded.layer.Digest)
 	}
 }
 
