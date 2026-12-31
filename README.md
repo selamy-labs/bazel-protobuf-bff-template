@@ -78,6 +78,19 @@ _Local demo, recorded from the running stack by `tools/dev/record.sh` at the rev
 [docs/media/local-demo.json](docs/media/local-demo.json). It shows the development identity on loopback; nothing
 hosted is claimed._
 
+## Hosted DEV parity, mockups, and record hygiene (2026-12-08)
+
+Decision record 2026-12-08 governs hosted DEV parity, mockup storage, and documentation hygiene across this template:
+
+- **Hosted DEV visual and functional parity**: Hosted DEV matches production visually and functionally (zero UAT pill, zero test banner, zero form footers, zero fake sign-in).
+  - Source (2026-12-08): "Hosted DEV matches production: zero UAT pill, test banner, or form footers."
+- **Hosted DEV real dependencies vs. local loopback harness**: Hosted DEV uses real dependencies — a real OIDC/JWKS identity provider verifier behind the BFF (`bff/adapters/identity/oidc`), a real object store (`bff/adapters/store/object`), scale-to-zero Cloud Run defaults, and empty Secret Manager containers populated out-of-band by an operator. `//tools/dev` (`bff-dev`, `test-identity`) is strictly loopback local development only.
+  - Source (2026-12-08): "Hosted DEV uses real dependencies; loopback dev harness stays local only."
+- **Release-artifact-only mockups**: Design mockups live ONLY in release artifacts external to tracked git source trees (no committed PNG or ZIP mockups). `docs/media/local-demo.gif` is the single README local-demo recording, not a mockup set.
+  - Source (2026-12-08): "Mockups live only in release artifacts; never commit PNG or ZIP mockups."
+- **Standing same-PR record rule**: Any PR changing behavior, scope, decisions, or design updates stale PRDs, specs (`specs/`), architecture/design docs, ADRs, and mockup manifests in the same PR (or states in its PR body why no record changes).
+  - Source (2026-12-08): "Update stale specs, docs, ADRs, and mockup manifests in the same PR."
+
 Other entry points:
 
 | Command                                              | What it does                                                                                                                                          |
