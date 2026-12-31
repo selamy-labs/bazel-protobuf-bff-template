@@ -289,7 +289,11 @@ function isSession(value: unknown): value is Session {
 }
 
 /** The session this tab holds, or null when there is none or it has ended. An ended one is forgotten. */
-export function current(ports: Ports, config: SignInConfig | undefined): Session | null {
+export function current(
+  ports: Ports,
+  config: SignInConfig | undefined,
+  now: number = ports.now(),
+): Session | null {
   if (config === undefined) {
     return null;
   }
@@ -301,11 +305,33 @@ export function current(ports: Ports, config: SignInConfig | undefined): Session
   ) {
     return null;
   }
-  if (parsed.expiresAt <= ports.now()) {
+  if (parsed.expiresAt <= now) {
     ports.storage.removeItem(sessionKey);
     return null;
   }
   return parsed;
+}
+
+/**
+ * Evaluates an active session against a single clock reading and returns the delay (ms) until
+ * the next expiry check, or null when the session has ended.
+ */
+export function nextExpiryStepMs(
+  ports: Ports,
+  config: SignInConfig | undefined,
+  sessionExpiresAt: number,
+  maxStepMs: number,
+): number | null {
+  const now = ports.now();
+  const remaining = sessionExpiresAt - now;
+  if (remaining > 0) {
+    return Math.min(remaining, maxStepMs);
+  }
+  const active = current(ports, config, now);
+  if (active === null) {
+    return null;
+  }
+  return Math.min(Math.max(1, active.expiresAt - now), maxStepMs);
 }
 
 /** Forgets the session and any sign-in in progress in this tab. The issuer's own session is its own. */

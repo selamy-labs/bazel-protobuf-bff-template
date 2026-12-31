@@ -8,6 +8,7 @@ import {
   challenge,
   complete,
   current,
+  nextExpiryStepMs,
   pendingKey,
   returned,
   sessionKey,
@@ -66,7 +67,10 @@ function fake() {
     tokenRequests,
     ports: {
       client: {
-        getSignInDiscovery: (): Promise<{ issuer: string; authorizationEndpoint: string }> =>
+        getSignInDiscovery: (): Promise<{
+          issuer: string;
+          authorizationEndpoint: string;
+        }> =>
           issuer.reachable ? Promise.resolve({ ...issuer.discovery }) : Promise.reject(new Error()),
         exchangeSignInCode: async (req: ExchangeRequest): Promise<{ idToken: string }> => {
           tokenRequests.push(req);
@@ -372,4 +376,68 @@ test("sign-in makes zero direct global fetch calls outside the Connect client", 
   } finally {
     globalThis.fetch = original;
   }
+});
+
+test("nextExpiryStepMs caps positive remaining time at maxStepMs", () => {
+  // Arrange
+  const issuer = fake();
+
+  // Act
+  const step = nextExpiryStepMs(issuer.ports, config, 1_999_999_520_000, 5_000);
+
+  // Assert
+  assert.equal(step, 5_000);
+});
+
+test("nextExpiryStepMs uses a single clock reading even if a second read would step backward", () => {
+  // Arrange
+  const issuer = fake();
+  const expiresAt = 1_999_999_500_000;
+  const session: Session = {
+    credential: "Bearer t",
+    subject: "ana",
+    expiresAt,
+    issuer: config.issuer,
+    clientId: config.clientId,
+  };
+  issuer.store.set(sessionKey, JSON.stringify(session));
+  let reads = 0;
+  issuer.ports.now = () => {
+    reads += 1;
+    return reads === 1 ? expiresAt + 5 : expiresAt - 500;
+  };
+
+  // Act
+  const step = nextExpiryStepMs(issuer.ports, config, expiresAt, 5_000);
+
+  // Assert
+  assert.deepEqual(
+    { step, reads, stored: issuer.store.has(sessionKey) },
+    {
+      step: null,
+      reads: 1,
+      stored: false,
+    },
+  );
+});
+
+test("nextExpiryStepMs reschedules when storage already holds a refreshed session", () => {
+  // Arrange
+  const issuer = fake();
+  const now = 1_999_999_500_000;
+  const refreshed: Session = {
+    credential: "Bearer fresh",
+    subject: "ana",
+    expiresAt: now + 1_200,
+    issuer: config.issuer,
+    clientId: config.clientId,
+  };
+  issuer.store.set(sessionKey, JSON.stringify(refreshed));
+  issuer.ports.now = () => now;
+
+  // Act
+  const step = nextExpiryStepMs(issuer.ports, config, now - 10, 5_000);
+
+  // Assert
+  assert.equal(step, 1_200);
 });

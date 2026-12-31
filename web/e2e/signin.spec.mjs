@@ -192,7 +192,12 @@ test("an ended session is forgotten, and the page says so", async ({ notes, stac
   await expect(notes.getByLabel("Body")).toHaveValue("");
   await expect(notes.getByLabel("Name")).toHaveValue("");
   await expect(notes.getByTestId("failure")).toHaveCount(0);
-  expect(await notes.evaluate(() => sessionStorage.getItem("notes.create.pending"))).toBeNull();
+  const pendingAfterExpiry = await notes.evaluate(() =>
+    sessionStorage.getItem("notes.create.pending"),
+  );
+  expect(pendingAfterExpiry).not.toBeNull();
+  expect(pendingAfterExpiry).not.toContain("before expiry");
+  expect(pendingAfterExpiry).not.toContain("secret draft");
 
   const [request] = await Promise.all([
     notes.waitForRequest((r) => r.url().endsWith("/CreateNote")),
@@ -433,7 +438,12 @@ test("sleep and wake clear expired session drafts and pending key", async ({ not
   await expect(notes.getByLabel("Body")).toHaveValue("");
   await expect(notes.getByLabel("Name")).toHaveValue("");
   await expect(notes.getByTestId("failure")).toHaveCount(0);
-  expect(await notes.evaluate(() => sessionStorage.getItem("notes.create.pending"))).toBeNull();
+  const pendingAfterWake = await notes.evaluate(() =>
+    sessionStorage.getItem("notes.create.pending"),
+  );
+  expect(pendingAfterWake).not.toBeNull();
+  expect(pendingAfterWake).not.toContain("before sleep");
+  expect(pendingAfterWake).not.toContain("private draft");
 
   // Wake via window focus also clears an expired session and draft.
   await notes.reload();
@@ -644,4 +654,116 @@ test("session expiry during an in-flight save warns and retains the retry key; e
   await expect(notes.getByTestId("note")).toBeVisible();
   expect(seenRequestIds[3]).toMatch(/^[a-f0-9]{32}$/);
   expect(seenRequestIds[3]).not.toBe(seenRequestIds[2]);
+});
+
+test("backward clock step during expiry check still clears the session when it expires", async ({
+  notes,
+  stack,
+}) => {
+  // Arrange
+  await notes.addInitScript(() => {
+    const realNow = Date.now.bind(Date);
+    window.__clockMode = "normal";
+    window.__clockOffsetMs = 0;
+    window.__rollbackStepDone = false;
+    Date.now = () => {
+      if (window.__clockMode === "rollback") {
+        const raw = sessionStorage.getItem("signin.session");
+        const session = raw ? JSON.parse(raw) : null;
+        if (session) {
+          if (!window.__rollbackStepDone) {
+            window.__rollbackStepDone = true;
+            return session.expiresAt + 10;
+          }
+          window.__clockMode = "after-rollback";
+          return session.expiresAt - 100;
+        }
+      }
+      if (window.__clockMode === "after-rollback") {
+        const raw = sessionStorage.getItem("signin.session");
+        const session = raw ? JSON.parse(raw) : null;
+        if (session) {
+          return session.expiresAt + 1000;
+        }
+      }
+      return realNow() + window.__clockOffsetMs;
+    };
+  });
+
+  stack.issuer.ttlSeconds = 30;
+  try {
+    await signIn(notes, stack, "ana");
+  } finally {
+    stack.issuer.ttlSeconds = 3600;
+  }
+
+  // Act: trigger a check where the first Date.now() sees expiry and a second read would step backward.
+  await notes.evaluate(() => {
+    window.__clockMode = "rollback";
+    window.dispatchEvent(new Event("focus"));
+  });
+
+  // Assert: the session transitions to signed-out instead of stranding the expiry timer.
+  await expect(notes.getByRole("status")).toHaveText("Not signed in.", { timeout: 4000 });
+});
+
+test("session expiry after a timed-out save retains the retry key and avoids duplicating the note", async ({
+  notes,
+  stack,
+}) => {
+  // Arrange
+  await notes.addInitScript(() => {
+    const realNow = Date.now.bind(Date);
+    window.__fixedNow = null;
+    Date.now = () => window.__fixedNow ?? realNow();
+  });
+
+  const seenRequestIds = [];
+  let dropFirstReply = true;
+  let savedName = "";
+  await notes.route("**/template.notes.v1.NoteService/CreateNote", async (route) => {
+    const payload = route.request().postDataJSON();
+    seenRequestIds.push(payload?.requestId ?? "");
+    if (!dropFirstReply) {
+      await route.continue();
+      return;
+    }
+    dropFirstReply = false;
+    const response = await route.fetch();
+    expect(response.status()).toBe(200);
+    const bodyText = await response.text();
+    savedName = JSON.parse(bodyText)?.note?.name ?? "";
+    await route.abort("timedout");
+  });
+
+  stack.issuer.ttlSeconds = 30;
+  try {
+    await signIn(notes, stack, "ana");
+  } finally {
+    stack.issuer.ttlSeconds = 3600;
+  }
+
+  // Act: save persists on BFF but reply is lost (createInFlight returns to false), then session expires, then user signs back in and retries.
+  await createNote(notes, "Timed out then expired", "must not duplicate");
+  await expect(notes.getByTestId("failure")).toHaveText("The service is unavailable. Try again.");
+  expect(savedName).toMatch(/^notes\//);
+
+  await notes.evaluate(() => {
+    const session = JSON.parse(sessionStorage.getItem("signin.session") ?? "null");
+    window.__fixedNow = session.expiresAt + 1000;
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect(notes.getByTestId("sign-in").getByRole("status")).toHaveText("Not signed in.");
+  await expect(notes.getByLabel("Title")).toHaveValue("");
+  await expect(notes.getByLabel("Body")).toHaveValue("");
+
+  await notes.evaluate(() => {
+    window.__fixedNow = null;
+  });
+  await signIn(notes, stack, "ana");
+  await createNote(notes, "Timed out then expired", "must not duplicate");
+
+  // Assert
+  await expect(notes.getByTestId("note-name")).toHaveText(savedName);
+  expect(seenRequestIds[1]).toBe(seenRequestIds[0]);
 });

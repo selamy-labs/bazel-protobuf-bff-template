@@ -3,6 +3,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import fc from "fast-check";
+
 import { CreateKey, latest, Requests } from "./lifecycle.js";
 import { toFailure } from "./errors.js";
 import { createNotesClient } from "./transport.js";
@@ -308,5 +310,129 @@ test("invalidate() cancels in-flight key allocation without erasing already stor
     await reloaded.forPayload("ana", "Saved", "body"),
     "k-1",
     "reloading still recovers previously persisted key",
+  );
+});
+
+test("CreateKey retains an earlier draft key after switching to a second draft", async () => {
+  // Arrange
+  let seq = 0;
+  const { storage } = memoryStorage();
+  const keys = new CreateKey({ generate: () => `k-${++seq}`, storage });
+  const firstKey = await keys.forPayload("oidc:iss\0cid\0ana", "Draft A", "first body");
+
+  // Act
+  await keys.forPayload("oidc:iss\0cid\0ana", "Draft B", "second body");
+  const retriedFirstKey = await keys.forPayload("oidc:iss\0cid\0ana", "Draft A", "first body");
+
+  // Assert
+  assert.equal(retriedFirstKey, firstKey);
+});
+
+test("CreateKey clearEntry removes only the resolved draft and drops storage when empty", async () => {
+  // Arrange
+  let seq = 0;
+  const { map, storage } = memoryStorage();
+  const keys = new CreateKey({ generate: () => `k-${++seq}`, storage });
+  const first = await keys.acquire("oidc:iss\0cid\0ana", "Draft A", "first");
+  const second = await keys.acquire("oidc:iss\0cid\0ana", "Draft B", "second");
+  assert.ok(first !== null && second !== null);
+
+  // Act
+  keys.clearEntry(second.fingerprint);
+  const firstStillRetained = await keys.acquire("oidc:iss\0cid\0ana", "Draft A", "first");
+  keys.clearEntry(first.fingerprint);
+
+  // Assert
+  assert.deepEqual(
+    {
+      firstExisted: firstStillRetained?.existed,
+      firstId: firstStillRetained?.requestId,
+      storageEmpty: !map.has("notes.create.pending"),
+    },
+    { firstExisted: true, firstId: first.requestId, storageEmpty: true },
+  );
+});
+
+test("CreateKey bounds stored entries to limit by evicting the oldest entry", async () => {
+  // Arrange
+  let seq = 0;
+  const { storage } = memoryStorage();
+  const keys = new CreateKey({
+    generate: () => `k-${++seq}`,
+    storage,
+    limit: 2,
+  });
+  const oldest = await keys.acquire("scope", "Draft 1", "body 1");
+  const middle = await keys.acquire("scope", "Draft 2", "body 2");
+  const newest = await keys.acquire("scope", "Draft 3", "body 3");
+  assert.ok(oldest !== null && middle !== null && newest !== null);
+
+  // Act
+  const reloaded = new CreateKey({
+    generate: () => `k-${++seq}`,
+    storage,
+    limit: 2,
+  });
+  const middleRetry = await reloaded.acquire("scope", "Draft 2", "body 2");
+  const newestRetry = await reloaded.acquire("scope", "Draft 3", "body 3");
+  const oldestRetry = await reloaded.acquire("scope", "Draft 1", "body 1");
+
+  // Assert
+  assert.deepEqual(
+    {
+      middleExisted: middleRetry?.existed,
+      newestExisted: newestRetry?.existed,
+      oldestExisted: oldestRetry?.existed,
+    },
+    { middleExisted: true, newestExisted: true, oldestExisted: false },
+  );
+});
+
+test("CreateKey preserves all distinct drafts within capacity and never stores plaintext", async () => {
+  // Arrange / Act / Assert
+  await fc.assert(
+    fc.asyncProperty(
+      fc.uniqueArray(
+        fc.record({
+          title: fc.string({ minLength: 4, maxLength: 10 }).map((s) => `TITLE:${s}`),
+          body: fc.string({ minLength: 4, maxLength: 12 }).map((s) => `BODY:${s}`),
+        }),
+        {
+          minLength: 1,
+          maxLength: 5,
+          selector: (draft) => `${draft.title}\0${draft.body}`,
+        },
+      ),
+      async (drafts) => {
+        let seq = 0;
+        const { map, storage } = memoryStorage();
+        const keys = new CreateKey({
+          generate: () => `p-${++seq}`,
+          storage,
+          limit: 8,
+        });
+        const assigned: string[] = [];
+        for (const draft of drafts) {
+          const id = await keys.forPayload("scope-user", draft.title, draft.body);
+          assert.ok(id !== null);
+          assigned.push(id);
+        }
+        const raw = map.get("notes.create.pending") ?? "";
+        const reloaded = new CreateKey({
+          generate: () => `p-${++seq}`,
+          storage,
+          limit: 8,
+        });
+        for (const [index, draft] of drafts.entries()) {
+          assert.equal(
+            await reloaded.forPayload("scope-user", draft.title, draft.body),
+            assigned[index],
+          );
+          assert.equal(raw.includes(draft.title), false);
+          assert.equal(raw.includes(draft.body), false);
+        }
+      },
+    ),
+    { numRuns: 20, seed: 20261231 },
   );
 });

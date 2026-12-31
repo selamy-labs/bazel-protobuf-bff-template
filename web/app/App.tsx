@@ -84,6 +84,19 @@ function FieldMessage({ id, text }: { id: string; text: string | undefined }): R
 
 type RunOutcome = "succeeded" | "superseded" | "empty" | { kind: "failed"; reason: unknown };
 
+function isSessionExpiry(end: SessionEnd): boolean {
+  return end === "expired" || end === "expired-on-call";
+}
+
+function expiredResetView(end: SessionEnd, inFlight: boolean): View {
+  if (end === "expired" && inFlight) {
+    return { state: "session_ended_saving" };
+  }
+  return end === "expired-on-call"
+    ? { state: "failure", failure: { kind: "unauthenticated" } }
+    : { state: "idle" };
+}
+
 export function App({
   client,
   sessionScope = null,
@@ -140,20 +153,17 @@ export function App({
       return;
     }
     if (prior === null && sessionScope !== null) {
-      // Completing sign-in: keep any scope-fingerprinted pending key so the same user can retry.
+      // Completing sign-in: keep any scope-fingerprinted pending keys so the same user can retry.
       resetSession(sessionScope, { state: "idle" }, true);
       return;
     }
-    if (sessionScope === null && sessionEnd === "expired" && createInFlight.current) {
-      resetSession(null, { state: "session_ended_saving" }, true);
+    if (sessionScope === null && isSessionExpiry(sessionEnd)) {
+      // Preserve opaque pending retry keys across session expiry so retrying a timed-out or
+      // in-flight save does not duplicate; visible drafts and session tokens are still cleared.
+      resetSession(null, expiredResetView(sessionEnd, createInFlight.current), true);
       return;
     }
-    resetSession(
-      sessionScope,
-      sessionEnd === "expired-on-call"
-        ? { state: "failure", failure: { kind: "unauthenticated" } }
-        : { state: "idle" },
-    );
+    resetSession(sessionScope, { state: "idle" });
   }, [sessionScope, sessionEnd]);
 
   // After a validation failure, focus goes to the first field in page order that has a message.
@@ -211,8 +221,9 @@ export function App({
     const activeScope = sessionScope;
     void (async () => {
       let requestId = "";
+      let pendingEntry: { fingerprint: string; existed: boolean } | null = null;
       if (activeScope !== null) {
-        const resolved = await createKey.current.forPayload(
+        const resolved = await createKey.current.acquire(
           activeScope,
           submittedTitle,
           submittedBody,
@@ -220,24 +231,36 @@ export function App({
         if (resolved === null || epoch !== scopeEpoch.current) {
           return;
         }
-        requestId = resolved;
+        requestId = resolved.requestId;
+        pendingEntry = { fingerprint: resolved.fingerprint, existed: resolved.existed };
       }
       createInFlight.current = activeScope !== null;
       let outcome: RunOutcome;
       try {
-        outcome = await run("create", (signal) =>
-          client.createNote(
-            { note: { title: submittedTitle, body: submittedBody }, requestId },
-            { signal },
-          ),
-        );
+        outcome = await run("create", async (signal) => {
+          try {
+            return await client.createNote(
+              { note: { title: submittedTitle, body: submittedBody }, requestId },
+              { signal },
+            );
+          } catch (reason) {
+            if (
+              reason instanceof SessionExpiredError &&
+              pendingEntry !== null &&
+              !pendingEntry.existed
+            ) {
+              createKey.current.clearEntry(pendingEntry.fingerprint);
+            }
+            throw reason;
+          }
+        });
       } finally {
         if (epoch === scopeEpoch.current) {
           createInFlight.current = false;
         }
       }
       if (epoch === scopeEpoch.current) {
-        settleCreate(outcome, activeScope, submittedTitle, submittedBody);
+        settleCreate(outcome, pendingEntry, submittedTitle, submittedBody);
       }
     })().finally(() => {
       if (epoch === scopeEpoch.current) {
@@ -248,25 +271,26 @@ export function App({
 
   function settleCreate(
     outcome: RunOutcome,
-    activeScope: string | null,
+    pendingEntry: { fingerprint: string; existed: boolean } | null,
     submittedTitle: string,
     submittedBody: string,
   ): void {
     if (outcome === "succeeded") {
-      if (activeScope !== null) {
-        createKey.current.clear();
+      if (pendingEntry !== null) {
+        createKey.current.clearEntry(pendingEntry.fingerprint);
       }
       setTitle((current) => (current === submittedTitle ? "" : current));
       setBody((current) => (current === submittedBody ? "" : current));
       return;
     }
     if (
-      activeScope !== null &&
+      pendingEntry !== null &&
       typeof outcome === "object" &&
       outcome.kind === "failed" &&
-      (outcome.reason instanceof SessionExpiredError || !shouldRetainCreateKey(outcome.reason))
+      !(outcome.reason instanceof SessionExpiredError) &&
+      !shouldRetainCreateKey(outcome.reason)
     ) {
-      createKey.current.clear();
+      createKey.current.clearEntry(pendingEntry.fingerprint);
     }
   }
 
