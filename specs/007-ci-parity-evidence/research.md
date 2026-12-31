@@ -236,11 +236,11 @@ at the pin. Go branch coverage is `unmeasured`.
 
 | Difference | Files | Cause |
 | --- | --- | --- |
-| LCOV only | The `main.go` files of `bff/cmd/bff-dev`, `ciparity/cmd`, `suppression`, `proto/cmd`, `runner/cmd`, and later the `merger` and `floors` commands, seven in all | They run as subprocesses of other tests. The raw profile holds the test process only |
+| LCOV only | The `main.go` files of `bff/cmd/bff-dev`, `ciparity/cmd`, `suppression`, `quality/proto/cmd`, `runner/cmd`, and later the `merger` and `floors` commands, seven in all | They run as subprocesses of other tests. The raw profile holds the test process only |
 | LCOV only | `registry.pb.go` under `bazel-out` | Generated and untracked, so outside any source set |
 | In neither | `bff/ports/store.go` | Interfaces only |
 | In neither | `bff/cmd/bff/verifier.go` | One `var` declaration, no statement |
-| In neither | `api/tools.go`, `quality/analysis/tools.go` | `//go:build tools` imports |
+| In neither | `proto/tools.go`, `quality/analysis/tools.go` | `//go:build tools` imports |
 | In neither | `quality/runner/supervise_other.go` | `//go:build !linux`, not compiled here |
 
 The 72% and 75% quality figures differed by a path match and by those subprocess files, and neither is used. So profiles are

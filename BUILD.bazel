@@ -22,8 +22,8 @@ exports_files(
         "tools/checks/dependency_rules_test.sh",
     ],
     visibility = [
-        "//api:__pkg__",
         "//bff:__pkg__",
+        "//proto:__pkg__",
     ],
 )
 
@@ -41,6 +41,7 @@ exports_files(
         "tools/policy/bazelrc.allow",
         "tools/policy/bazelrc_policy.sh",
         "tools/policy/config_policy.sh",
+        "tools/policy/proto_layout_policy.sh",
         "tools/policy/workspace_policy.sh",
     ],
     visibility = ["//tools/hooks:__pkg__"],
@@ -466,6 +467,19 @@ sh_test(
         "tools/policy/bazelrc_policy.sh",
         ":config_policy",
     ],
+)
+
+sh_binary(
+    name = "proto_layout_policy",
+    srcs = ["tools/policy/proto_layout_policy.sh"],
+)
+
+sh_test(
+    name = "proto_layout_policy_test",
+    size = "small",
+    srcs = ["tools/policy/proto_layout_policy_test.sh"],
+    args = ["$(rootpath :proto_layout_policy)"],
+    data = [":proto_layout_policy"],
 )
 
 sh_test(

@@ -12,8 +12,8 @@ CLIENT_DEPS = [
     "//:node_modules/react-dom",
     "//:node_modules/typescript",
     "//:tsconfig",
-    "//api:auth_ts_gen",
-    "//api:notes_ts_gen",
+    "//proto:auth_ts_gen",
+    "//proto:notes_ts_gen",
 ]
 
 js_binary(

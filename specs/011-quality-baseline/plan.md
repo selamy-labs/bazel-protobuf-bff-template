@@ -69,7 +69,7 @@ The slices as landed (every one by the author as the single writer; no second wo
 | ------------------------------ | -------------------------------------------------------------------------------------- | -------------------------------------------- |
 | Complexity gate and comparator | `quality/checks/complexity/`, `quality/complexity_budgets.json`                        | `6436306` to `c8683d2`, `201ca52`, `6748c32` |
 | Escape hatches                 | `docs/quality/type-escapes.md`                                                         | `21eab0f`                                    |
-| Message deletion probe         | one row of `api/testdata/breaking/probes.tsv`                                          | `4bd9a8f`                                    |
+| Message deletion probe         | one row of `proto/testdata/breaking/probes.tsv`                                          | `4bd9a8f`                                    |
 | Request lifecycle              | `web/client/lifecycle.ts`, its test, `web/app/ErrorBoundary.tsx`                       | `bed02b7`                                    |
 | Accessibility journeys         | three journeys in `web/e2e/notes.spec.mjs`                                             | `e6fe228`                                    |
 | Defaults and configuration     | `docs/quality/defaults.md`; the bounds in `bff/transport`, `bff/server`, `bff/cmd/bff` | `ef5e857` to `4248055`                       |

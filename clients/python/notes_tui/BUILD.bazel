@@ -6,7 +6,7 @@ py_library(
     imports = ["."],
     visibility = ["//visibility:public"],
     deps = [
-        "//api:notes_py",
+        "//proto:notes_py",
         "@bff_pypi//protobuf",
         "@bff_pypi//textual",
     ],
@@ -19,7 +19,7 @@ py_binary(
     visibility = ["//visibility:public"],
     deps = [
         ":notes_tui_app",
-        "//api:notes_py",
+        "//proto:notes_py",
         "@bff_pypi//absl_py",
     ],
 )
@@ -43,9 +43,9 @@ py_test(
     main = "tui_test.py",
     deps = [
         ":notes_tui_app",
-        "//api:notes_py",
         "//clients/python/testing:bff_dev",
         "//clients/python/testing:bff_only",
+        "//proto:notes_py",
         "@bff_pypi//protobuf",
         "@bff_pypi//textual",
     ],

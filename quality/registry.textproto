@@ -23,7 +23,8 @@ escalate: "^BUILD\\.bazel$"
 escalate: "^(go\\.(mod|sum)|package\\.json|pnpm-lock\\.yaml|pnpm-workspace\\.yaml|tsconfig\\.json)$"
 escalate: "^python/requirements\\.lock$"
 escalate: "^(\\.gitignore|\\.gitleaks\\.toml|_typos\\.toml)$"
-escalate: "^api/BASELINE$"
+escalate: "^buf\\.yaml$"
+escalate: "^proto/BASELINE$"
 escalate: "^tools/(bootstrap|browser|checks|ci|hooks|pins|policy|proto|speckit)/"
 escalate: "^tools/verify[^/]*\\.sh$"
 escalate: "^web/(lint/|app/vite\\.config\\.mjs$|e2e/playwright\\.config\\.mjs$)"
@@ -92,7 +93,7 @@ checks {
   kind: KIND_NATIVE
   timeout_seconds: 300
   command: ["{adapter}", "format-proto", "{list}"]
-  witness: "//api:schema_probes_test"
+  witness: "//proto:schema_probes_test"
 }
 checks {
   id: "lint-proto"
@@ -104,7 +105,7 @@ checks {
   kind: KIND_NATIVE
   timeout_seconds: 300
   command: ["{adapter}", "lint-proto", "{list}"]
-  witness: "//api:schema_probes_test"
+  witness: "//proto:schema_probes_test"
 }
 
 checks {
@@ -135,13 +136,13 @@ checks {
   id: "proto-breaking"
   shard: "policy"
   tool: "BUF"
-  selector { include: "^api/" }
+  selector { include: "^proto/" }
   stages: [STAGE_PRE_PUSH, STAGE_FULL]
   classification: CLASSIFICATION_GUARANTEE
   kind: KIND_NATIVE
   timeout_seconds: 300
-  command: ["{adapter}", "proto-breaking", "api", "api/BASELINE"]
-  witness: "//api:schema_probes_test"
+  command: ["{adapter}", "proto-breaking", "proto", "proto/BASELINE", "api"]
+  witness: "//proto:schema_probes_test"
 }
 checks {
   id: "proto-breaking-base"
@@ -154,7 +155,7 @@ checks {
   timeout_seconds: 300
   needs_base: true
   command: ["{adapter}", "proto-breaking-base", "{base}", "{list}"]
-  witness: "//api:schema_probes_test"
+  witness: "//proto:schema_probes_test"
 }
 
 checks {
@@ -188,6 +189,17 @@ checks {
   timeout_seconds: 60
   command: ["tools/policy/config_policy.sh", "{list}"]
   witness: "//:config_policy_test"
+}
+checks {
+  id: "proto-layout"
+  shard: "policy"
+  selector { include_vendored: true include_fixtures: true }
+  stages: [STAGE_FULL]
+  classification: CLASSIFICATION_GUARANTEE
+  kind: KIND_NATIVE
+  timeout_seconds: 60
+  command: ["tools/policy/proto_layout_policy.sh", "{list}"]
+  witness: "//:proto_layout_policy_test"
 }
 checks {
   id: "catalog-definitions"
@@ -366,7 +378,7 @@ checks {
   exclusive: true
   needs_network: true
   summary: true
-  command: ["tools/checks/deadcode_go.sh", "{bazel_client}", "{isolation}", "{DEADCODE}", "{GO}", "{root}", "{list}", "//api:auth_go_gen //api:auth_connect_go_gen //api:notes_go_gen //api:notes_connect_go_gen @bff_template_quality//proto:registry_go_gen"]
+  command: ["tools/checks/deadcode_go.sh", "{bazel_client}", "{isolation}", "{DEADCODE}", "{GO}", "{root}", "{list}", "//proto:auth_go_gen //proto:auth_connect_go_gen //proto:notes_go_gen //proto:notes_connect_go_gen @bff_template_quality//proto:registry_go_gen"]
   witness: "//:deadcode_go_test"
 }
 

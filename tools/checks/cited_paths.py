@@ -45,6 +45,7 @@ REPO_TOP_DIRS = frozenset(
         "deploy",
         "docs",
         "governance",
+        "proto",
         "python",
         "quality",
         "specs",

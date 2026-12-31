@@ -83,7 +83,7 @@ test("the production entry excludes a call planted in test identity", async (t) 
   const root = mkdtempSync(path.join(os.tmpdir(), "calls-program-"));
   t.after(() => rmSync(root, { force: true, recursive: true }));
   mkdirSync(path.join(root, "web"));
-  for (const input of ["tsconfig.json", "node_modules", "api", "web/client"]) {
+  for (const input of ["tsconfig.json", "node_modules", "proto", "web/client"]) {
     symlinkSync(path.resolve(input), path.join(root, input));
   }
   copyRealFiles("web/app", path.join(root, "web/app"));

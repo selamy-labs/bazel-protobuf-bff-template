@@ -1,6 +1,6 @@
 import type { Client } from "@connectrpc/connect";
 
-import type { SignInService } from "../../../../api/template/auth/v1/auth_pb.js";
+import type { SignInService } from "../../../../proto/template/auth/v1/auth_pb.js";
 
 type Discovery = {
   getSignInDiscovery: (request: Record<string, never>) => Promise<unknown>;

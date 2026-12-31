@@ -3,7 +3,7 @@
 Shared interactive terminal UI reference for `template.notes.v1.NoteService` built with
 [Textual](https://github.com/Textualize/textual) (`textual==8.2.8`) under the repository's shared
 Bzlmod `rules_python` toolchain and `python/requirements.lock`, calling the same build-time generated
-Protobuf/Connect client (`//api:notes_py`) as `//clients/python/notes_cli`.
+Protobuf/Connect client (`//proto:notes_py`) as `//clients/python/notes_cli`.
 
 All domain validation (`protovalidate`), persistence, and per-subject isolation stay authoritative
 in the Go BFF (`//bff/cmd/bff-dev` locally, `//bff/cmd/bff` in production).
@@ -59,7 +59,7 @@ combinations fail fast with exit code `2` before entering full-screen terminal m
 ## Adoption Pattern for BFF Apps
 
 - BFF apps that need an interactive terminal UI reuse this Textual framework pin
-  (`python/requirements.{in,lock}`), build-time generated `//api:notes_py` client, and separate
+  (`python/requirements.{in,lock}`), build-time generated `//proto:notes_py` client, and separate
   interactive entrypoint pattern alongside their noninteractive CLI.
 - Native noninteractive CLI entrypoints continue to use their own language's toolchain (`absl-py`
   for Python reference CLIs, Go/TypeScript/etc. where appropriate for downstream apps).

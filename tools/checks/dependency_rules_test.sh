@@ -34,7 +34,7 @@ reject "app reaching transport" app //bff/transport:transport
 reject "transport reaching an adapter" transport //bff/adapters/memory:memory
 reject "ports reaching app" ports //bff/app:app
 reject "an adapter reaching app" memory //bff/app:app
-reject "the contract reaching the BFF" api //bff/server:server
+reject "the contract reaching the BFF" proto //bff/server:server
 
 rm -rf "$work/copy"
 cp -r "$work/real" "$work/copy"

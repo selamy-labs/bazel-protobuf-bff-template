@@ -54,7 +54,7 @@ opt-out, and `tools/policy/bazelrc.allow` keeps that line under review.
 
 ## R4 Layout and contract corrections
 
-- The schema lives at `api/template/notes/v1/`, not `api/notes/v1/`: STANDARD lint requires the path
+- The schema lives at `proto/template/notes/v1/`, not `api/notes/v1/`: STANDARD lint requires the path
   to match package `template.notes.v1`, and an exception would be worse than a longer path.
 - Responses are `CreateNoteResponse` and `GetNoteResponse`, each holding a `Note`, for the same
   reason. A wrapper also leaves room to add response fields.
@@ -69,15 +69,15 @@ arise: the server is the single evaluator.
 
 ## R6 Baseline
 
-`api/BASELINE` holds a full commit hash or `bootstrap`. The reader requires the commit to exist, be
+`proto/BASELINE` holds a full commit hash or `bootstrap`. The reader requires the commit to exist, be
 an ancestor of HEAD and contain a schema, and reads blobs with `git cat-file`. `bootstrap` is valid
 only in the commit that introduces the schema: if any parent has a schema, even a since-deleted one,
 it is refused. A shallow clone fails closed, so CI uses `fetch-depth: 0`.
 
 **Copies**: a copy with new history inherits a hash it does not contain, so it fails closed. If its
 first commit already has the schema, the second commit declares the first commit's hash. If it adds
-its schema later, it uses `bootstrap` in that commit. `api/README.md` lists every route, and
+its schema later, it uses `bootstrap` in that commit. `proto/README.md` lists every route, and
 `TestFreshHistoryCopy` witnesses them. M7's second consumer is the first real use.
 
 **Limits**: rewriting history invalidates the hash, which fails closed and needs a reviewed update.
-A proposal can edit `api/BASELINE` to a later ancestor; catching that belongs to M6 and #26.
+A proposal can edit `proto/BASELINE` to a later ancestor; catching that belongs to M6 and #26.

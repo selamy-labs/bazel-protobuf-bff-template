@@ -20,7 +20,7 @@ fail() { echo "FAIL $1" >&2; failures=$((failures + 1)); }
 
 tree="$work/tree"
 mkdir -p "$tree/tools/checks" "$tree/tools/bootstrap" "$tree/tools/policy" "$tree/tools/hooks" "$tree/tools/speckit" "$work/bin" \
-  "$tree/api" "$tree/.github/workflows"
+  "$tree/proto" "$tree/.github/workflows"
 cp tools/checks/verify_body.sh tools/checks/required_tests.txt "$tree/tools/checks/"
 sed 's/^deadline=[0-9]*$/deadline=20/' tools/verify.sh >"$tree/tools/verify.sh"
 sed -i 's/--kill-after=60/--kill-after=1/; s/^receipt_wait=[0-9]*$/receipt_wait=3/' "$tree/tools/checks/verify_body.sh"
@@ -40,6 +40,7 @@ STUB
 }
 stub "$tree/tools/policy/workspace_policy.sh" workspace-policy
 stub "$tree/tools/policy/config_policy.sh" implicit-config
+stub "$tree/tools/policy/proto_layout_policy.sh" proto-layout
 stub "$tree/tools/policy/bazelrc_policy.sh" bazelrc-policy
 mkdir -p "$tree/tools/release"
 cat >"$tree/tools/release/neutrality.sh" <<STUB
@@ -203,7 +204,7 @@ chmod +x "$work/bin/adapter" "$tree/tools/checks/"*.sh "$tree/tools/bootstrap/"*
   mkdir -p quality/checks/suppression/testdata tools/speckit
   printf '%064d  vendored.sh\n' 0 >tools/speckit/scaffold.sha256
   printf '%064d  fixture.go\n' 0 >quality/checks/suppression/testdata/fixtures.sha256
-  touch vendored.sh fixture.go a.go a.ts a.py BUILD.bazel .bazelrc api/a.proto .github/workflows/ci.yml
+  touch vendored.sh fixture.go a.go a.ts a.py BUILD.bazel .bazelrc proto/a.proto .github/workflows/ci.yml
   printf '#!/bin/sh\n' >a.sh
 )
 GIT_CONFIG_GLOBAL=/dev/null git -C "$tree" init -q

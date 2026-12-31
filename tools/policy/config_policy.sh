@@ -8,7 +8,7 @@ while IFS= read -r -d '' path; do
   name="${path##*/}"
   case "$path" in
     # The canonical, explicitly named configs.
-    .bazelrc | _typos.toml | .gitleaks.toml | quality/proto/buf.yaml) continue ;;
+    .bazelrc | _typos.toml | .gitleaks.toml | buf.yaml | quality/proto/buf.yaml) continue ;;
   esac
   case "$name" in
     .shellcheckrc | shellcheckrc | .typos.toml | typos.toml | _typos.toml | \

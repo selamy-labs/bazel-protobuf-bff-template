@@ -11,7 +11,7 @@ py_binary(
     main = "main.py",
     visibility = ["//visibility:public"],
     deps = [
-        "//api:notes_py",
+        "//proto:notes_py",
         "@bff_pypi//absl_py",
         "@bff_pypi//protobuf",
     ],

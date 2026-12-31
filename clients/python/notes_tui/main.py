@@ -1,4 +1,4 @@
-"""Interactive Textual TUI entrypoint calling the BFF Notes service via //api:notes_py (#34).
+"""Interactive Textual TUI entrypoint calling the BFF Notes service via //proto:notes_py (#34).
 
 All domain validation, persistence, and subject isolation remain authoritative in the BFF service.
 """

@@ -1,0 +1,13 @@
+# Repository-level Buf workspace configuration for product schemas under proto/.
+# Schema lint and breaking checks enforce the same rules via quality/proto/buf.yaml.
+version: v2
+modules:
+  - path: proto
+lint:
+  use:
+    - STANDARD
+    - COMMENTS
+  disallow_comment_ignores: true
+breaking:
+  use:
+    - FILE

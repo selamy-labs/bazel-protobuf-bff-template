@@ -1,4 +1,4 @@
-"""Shared Textual TUI application for keyboard-driven Notes reads over //api:notes_py (#34).
+"""Shared Textual TUI application for keyboard-driven Notes reads over //proto:notes_py (#34).
 
 All domain validation, persistence, and subject isolation remain authoritative in the BFF service.
 """

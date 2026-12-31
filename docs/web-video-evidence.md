@@ -36,7 +36,7 @@ tools/checks/web_video_evidence.sh \
 `web/e2e/connect-notes-fake.mjs` implements a stateful fake for `template.notes.v1.NoteService` using the generated Protobuf schemas (`//api:notes_ts`) and Connect JSON/binary wire encodings:
 
 - Real state transitions (`CreateNote` -> `GetNote`) and disk persistence across reloads and server restarts.
-- Real `buf.validate.Violations` protobuf error details using Unicode code-point lengths (`<= 120` title, `<= 4000` body) matching `api/template/notes/v1/notes.proto`.
+- Real `buf.validate.Violations` protobuf error details using Unicode code-point lengths (`<= 120` title, `<= 4000` body) matching `proto/template/notes/v1/notes.proto`.
 - Real `unauthenticated` (missing credential), cross-subject `not_found` denial, and `unavailable` failure behavior.
 
 `//web/e2e:connect_fake_test` verifies wire-level and Unicode-boundary conformance directly against the generated `createNotesClient` (`//web/client`).

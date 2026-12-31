@@ -1248,7 +1248,7 @@ func TestRealRegistryEscalatesPolicyInputs(t *testing.T) {
 	policy := []string{
 		"bff/server/calls_policy.json",
 		".bazelrc", ".bazelversion", ".github/workflows/ci.yml", ".gitignore", ".gitleaks.toml",
-		"BUILD.bazel", "MODULE.bazel", "MODULE.bazel.lock", "REPO.bazel", "_typos.toml", "api/BASELINE",
+		"BUILD.bazel", "MODULE.bazel", "MODULE.bazel.lock", "REPO.bazel", "_typos.toml", "buf.yaml", "proto/BASELINE",
 		"go.mod", "go.sum", "knip.json", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "prek.toml",
 		"quality/registry.textproto", "tools/bootstrap/bazel.sh", "tools/browser/debs.bzl",
 		"tools/checks/verify_body.sh", "tools/ci/policy.json", "tools/hooks/stage.sh",
@@ -1258,7 +1258,7 @@ func TestRealRegistryEscalatesPolicyInputs(t *testing.T) {
 		"web/lint/BUILD.bazel", "web/lint/eslint.config.mjs",
 	}
 	ordinary := []string{
-		"README.md", "api/template/notes/v1/notes.proto", "bff/BUILD.bazel", "bff/app/notes.go",
+		"README.md", "proto/template/notes/v1/notes.proto", "bff/BUILD.bazel", "bff/app/notes.go",
 		"docs/quality/hooks.md", "specs/006-quality-hooks/spec.md", "tools/README.md",
 		"tools/bench/measure.sh", "tools/dev/dev.sh", "web/app/src/App.tsx", "web/e2e/notes.spec.ts",
 	}

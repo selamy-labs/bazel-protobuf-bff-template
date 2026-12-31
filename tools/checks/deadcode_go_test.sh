@@ -12,7 +12,7 @@ expect() {
 }
 expect "planted unreachable func fails" "$deadcode" "$go_bin" "$repo" none 1 "unreachable func: deadHelper"
 printf 'package main\nfunc main() {}\n' >"$repo/main.go"; expect "restored clean module passes" "$deadcode" "$go_bin" "$repo" none 0 "measurement: deadcode-go 1 files (1 packages across 1 modules); 0 findings"
-expect "missing deadcode refuses" "$work/absent" "$go_bin" "$repo" none 11 "must be executable"; expect "missing wrapper with codegen refuses" "$deadcode" "$go_bin" "$repo" "//api:notes_go_gen" 11 "no Bazel wrapper"
+expect "missing deadcode refuses" "$work/absent" "$go_bin" "$repo" none 11 "must be executable"; expect "missing wrapper with codegen refuses" "$deadcode" "$go_bin" "$repo" "//proto:notes_go_gen" 11 "no Bazel wrapper"
 printf 'main.go\n' >"$work/badlist"; rc=0; out="$("$script" none weakened "$deadcode" "$go_bin" "$repo" "$work/badlist" none 2>&1)" || rc=$?
 if [[ "$rc" == 11 && "$out" == *"unterminated NUL path"* ]]; then echo "ok   unterminated list refuses"; else echo "FAIL unterminated list refuses: exit $rc: $out"; failures=$((failures + 1)); fi
 mkdir -p "$repo/emb/assets/sub"; printf 'hello\n' >"$repo/emb/assets/hello.txt"; printf 'dot\n' >"$repo/emb/assets/.dot"; printf 'sub\n' >"$repo/emb/assets/sub/more.txt"

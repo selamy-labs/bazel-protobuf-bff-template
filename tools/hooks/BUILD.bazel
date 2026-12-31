@@ -57,6 +57,7 @@ sh_test(
         "//:tools/policy/bazelrc.allow",
         "//:tools/policy/bazelrc_policy.sh",
         "//:tools/policy/config_policy.sh",
+        "//:tools/policy/proto_layout_policy.sh",
         "//:tools/policy/workspace_policy.sh",
         "@bff_template_quality//:complexity_budgets.json",
         "@bff_template_quality//:multitool.lock.json",

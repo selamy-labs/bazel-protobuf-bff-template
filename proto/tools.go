@@ -1,8 +1,8 @@
 //go:build tools
 
-// Package api records what generated code imports. Generated files are not in the source tree, so
+// Package proto records what generated code imports. Generated files are not in the source tree, so
 // `go mod tidy` cannot see these requirements any other way.
-package api
+package proto
 
 import (
 	_ "buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go/buf/validate"

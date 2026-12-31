@@ -285,3 +285,72 @@ func TestFreshHistoryCopy(t *testing.T) {
 		}
 	})
 }
+
+func TestLegacySchemaFallback(t *testing.T) {
+	t.Run("reads historical baseline from legacy directory when new directory is absent", func(t *testing.T) {
+		// Arrange
+		r := newRepo(t)
+		r.write(schemaFile, "first\n")
+		first := r.commit("legacy schema")
+		r.git("mv", "api", "proto")
+		r.write("proto/BASELINE", first+"\n")
+		r.commit("move api to proto")
+		out := t.TempDir()
+		reader := Reader{Repo: r.dir, Marker: "proto/BASELINE", Schema: "proto", LegacySchema: "api"}
+
+		// Act
+		result, err := reader.Materialize(out)
+
+		// Assert
+		if err != nil || result.Revision != first || result.Files != 1 {
+			t.Fatalf("want 1 file from %s, got %+v, %v", first, result, err)
+		}
+		got, err := os.ReadFile(filepath.Join(out, "template/v1/a.proto"))
+		if err != nil || string(got) != "first\n" {
+			t.Fatalf("want migrated schema content %q, got %q (%v)", "first\n", got, err)
+		}
+	})
+
+	t.Run("refuses bootstrap when a parent commit had a schema in the legacy directory", func(t *testing.T) {
+		// Arrange
+		r := newRepo(t)
+		r.write(schemaFile, "first\n")
+		first := r.commit("legacy schema")
+		r.git("mv", "api", "proto")
+		r.write("proto/BASELINE", "bootstrap\n")
+		r.commit("attempt bootstrap after move")
+		reader := Reader{Repo: r.dir, Marker: "proto/BASELINE", Schema: "proto", LegacySchema: "api"}
+
+		// Act
+		_, err := reader.Materialize(t.TempDir())
+
+		// Assert
+		requireUnavailable(t, err, first)
+	})
+
+	t.Run("prefers new schema directory once baseline commit has schemas there", func(t *testing.T) {
+		// Arrange
+		r := newRepo(t)
+		r.write(schemaFile, "legacy\n")
+		r.commit("legacy schema")
+		r.git("mv", "api", "proto")
+		r.write("proto/template/v1/a.proto", "moved\n")
+		moved := r.commit("moved schema")
+		r.write("proto/BASELINE", moved+"\n")
+		r.commit("update baseline")
+		out := t.TempDir()
+		reader := Reader{Repo: r.dir, Marker: "proto/BASELINE", Schema: "proto", LegacySchema: "api"}
+
+		// Act
+		result, err := reader.Materialize(out)
+
+		// Assert
+		if err != nil || result.Revision != moved || result.Files != 1 {
+			t.Fatalf("want 1 file from %s, got %+v, %v", moved, result, err)
+		}
+		got, err := os.ReadFile(filepath.Join(out, "template/v1/a.proto"))
+		if err != nil || string(got) != "moved\n" {
+			t.Fatalf("want moved schema content %q, got %q (%v)", "moved\n", got, err)
+		}
+	})
+}
