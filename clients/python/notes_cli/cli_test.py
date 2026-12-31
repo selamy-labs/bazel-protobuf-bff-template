@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import dataclasses
+import http.client
 import http.server
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -19,6 +21,7 @@ from bff_only import check_python_client_file, check_python_client_source
 
 _DEFAULT_ORIGIN = object()
 _USAGE_EXIT = 2
+_SIGINT_EXIT = 130
 
 
 class _SilentHTTPServer(http.server.ThreadingHTTPServer):
@@ -65,11 +68,7 @@ class NotesCliTest(unittest.TestCase):
         port = int(server.server_address[1])
         return server, f"http://127.0.0.1:{port}"
 
-    def _run_cli(
-        self,
-        *args: str,
-        bff_origin: str | None | object = _DEFAULT_ORIGIN,
-    ) -> subprocess.CompletedProcess[str]:
+    def _cli_env(self, bff_origin: str | None | object = _DEFAULT_ORIGIN) -> dict[str, str]:
         env = os.environ.copy()
         if bff_origin is _DEFAULT_ORIGIN:
             env["NOTES_BFF_ORIGIN"] = self.server.endpoint
@@ -77,11 +76,18 @@ class NotesCliTest(unittest.TestCase):
             env.pop("NOTES_BFF_ORIGIN", None)
         else:
             env["NOTES_BFF_ORIGIN"] = str(bff_origin)
+        return env
+
+    def _run_cli(
+        self,
+        *args: str,
+        bff_origin: str | None | object = _DEFAULT_ORIGIN,
+    ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [self.cli_bin, *args],
             capture_output=True,
             text=True,
-            env=env,
+            env=self._cli_env(bff_origin),
             timeout=15,
             check=False,
         )
@@ -94,6 +100,7 @@ class NotesCliTest(unittest.TestCase):
         self.assertIn("--endpoint", combined)
         self.assertIn("--subject", combined)
         self.assertIn("--timeout_seconds", combined)
+        assert "--request_id" in combined
 
     def test_invalid_invocations_fail_with_usage_code_2(self) -> None:
         cases = [
@@ -101,6 +108,11 @@ class NotesCliTest(unittest.TestCase):
             (("delete", f"--endpoint={self.server.endpoint}"), "unknown command", _DEFAULT_ORIGIN),
             (("create",), "NOTES_BFF_ORIGIN", None),
             (("get", f"--endpoint={self.server.endpoint}", "--subject=ana"), "--name is required", _DEFAULT_ORIGIN),
+            (
+                ("get", f"--endpoint={self.server.endpoint}", "--subject=ana", "--name=notes/1", "--request_id=k1"),
+                "only valid for",
+                _DEFAULT_ORIGIN,
+            ),
             (
                 ("get", "--endpoint=https://example.invalid", "--subject=ana", "--name=notes/1"),
                 "loopback",
@@ -746,6 +758,213 @@ class NotesCliTest(unittest.TestCase):
             "/api/v1/template.notes.v1.NoteService/GetNote",
             "/api;v1/template.notes.v1.NoteService/GetNote",
         ]
+
+    def _start_lost_first_reply_proxy(
+        self,
+        *,
+        hold_first: threading.Event | None = None,
+        first_stored: threading.Event | None = None,
+    ) -> tuple[list[int], str]:
+        bff_port = int(self.server.endpoint.rsplit(":", 1)[1])
+        statuses: list[int] = []
+
+        class _LostReplyProxy(http.server.BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                length = int(self.headers.get("Content-Length", "0"))
+                req_body = self.rfile.read(length)
+                fwd_headers = {
+                    k: v
+                    for k, v in self.headers.items()
+                    if k.lower() in ("content-type", "authorization", "content-length")
+                }
+                conn = http.client.HTTPConnection("127.0.0.1", bff_port, timeout=5)
+                try:
+                    conn.request("POST", self.path, body=req_body, headers=fwd_headers)
+                    resp = conn.getresponse()
+                    resp_body = resp.read()
+                    statuses.append(resp.status)
+                    raw_content_type = resp.getheader("Content-Type", "")
+                    content_type = (
+                        "application/json" if raw_content_type.startswith("application/json") else "application/proto"
+                    )
+                    resp_status = resp.status
+                finally:
+                    conn.close()
+
+                if len(statuses) == 1:
+                    if first_stored is not None:
+                        first_stored.set()
+                    if hold_first is not None:
+                        hold_first.wait(timeout=10.0)
+                    else:
+                        self.wfile.write(
+                            b"HTTP/1.1 200 OK\r\n"
+                            b"Content-Type: application/proto\r\n"
+                            b"Content-Length: 64\r\n"
+                            b"Connection: close\r\n\r\n\x0a\x02hi"
+                        )
+                        self.wfile.flush()
+                    try:
+                        self.connection.shutdown(socket.SHUT_WR)
+                    except OSError:
+                        pass
+                    return
+
+                self.send_response(resp_status)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(resp_body)))
+                self.end_headers()
+                self.wfile.write(resp_body)
+
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+        _, proxy_url = self._start_http_server(_LostReplyProxy)
+        return statuses, proxy_url
+
+    def test_create_retains_request_id_across_lost_reply_storing_one_note(self) -> None:
+        upstream_statuses, proxy_url = self._start_lost_first_reply_proxy()
+        owner_dir = self.data_dir / b"ana-lost".hex()
+
+        first = self._run_cli(
+            "create",
+            f"--endpoint={proxy_url}",
+            "--subject=ana-lost",
+            "--title=RetryOnce",
+            "--body=Stored once",
+            "--output=json",
+            bff_origin=proxy_url,
+        )
+        assert first.returncode == 1, first.stderr
+        err_doc = json.loads(first.stderr)["error"]
+        assert err_doc["code"] == "unavailable"
+        retried_key = err_doc["request_id"]
+        assert retried_key
+        assert upstream_statuses == [200]
+        assert len(list(owner_dir.glob("*.json"))) == 1
+
+        retried = self._run_cli(
+            "create",
+            f"--endpoint={proxy_url}",
+            "--subject=ana-lost",
+            "--title=RetryOnce",
+            "--body=Stored once",
+            f"--request_id={retried_key}",
+            "--output=json",
+            bff_origin=proxy_url,
+        )
+        assert retried.returncode == 0, retried.stderr
+        created_note = json.loads(retried.stdout)
+        assert created_note["title"] == "RetryOnce"
+        assert len(list(owner_dir.glob("*.json"))) == 1
+
+        conflict = self._run_cli(
+            "create",
+            f"--endpoint={proxy_url}",
+            "--subject=ana-lost",
+            "--title=Changed",
+            "--body=Stored once",
+            f"--request_id={retried_key}",
+            bff_origin=proxy_url,
+        )
+        assert conflict.returncode == 1, conflict.stderr
+        assert "[already_exists]" in conflict.stderr
+        assert f"notes-cli: request_id: {retried_key}" in conflict.stderr
+        assert len(list(owner_dir.glob("*.json"))) == 1
+
+    def test_create_interrupt_prints_request_id_for_idempotent_retry(self) -> None:
+        hold_first = threading.Event()
+        first_stored = threading.Event()
+        upstream_statuses, proxy_url = self._start_lost_first_reply_proxy(
+            hold_first=hold_first,
+            first_stored=first_stored,
+        )
+        owner_dir = self.data_dir / b"ana-sigint".hex()
+
+        proc = subprocess.Popen(
+            [
+                self.cli_bin,
+                "create",
+                f"--endpoint={proxy_url}",
+                "--subject=ana-sigint",
+                "--title=Interrupted",
+                "--body=Stored before interrupt",
+                "--output=json",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=self._cli_env(proxy_url),
+        )
+        try:
+            assert first_stored.wait(timeout=10.0), "proxy did not forward first CreateNote in time"
+            proc.send_signal(signal.SIGINT)
+            stdout, stderr = proc.communicate(timeout=10.0)
+        finally:
+            hold_first.set()
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5.0)
+
+        assert proc.returncode == _SIGINT_EXIT, f"stdout={stdout!r} stderr={stderr!r}"
+        assert stdout == ""
+        assert "Traceback" not in stderr
+        err_doc = json.loads(stderr)["error"]
+        assert err_doc["code"] == "canceled"
+        retried_key = err_doc["request_id"]
+        assert retried_key
+        assert upstream_statuses == [200]
+        assert len(list(owner_dir.glob("*.json"))) == 1
+
+        retried = self._run_cli(
+            "create",
+            f"--endpoint={proxy_url}",
+            "--subject=ana-sigint",
+            "--title=Interrupted",
+            "--body=Stored before interrupt",
+            f"--request_id={retried_key}",
+            "--output=json",
+            bff_origin=proxy_url,
+        )
+        assert retried.returncode == 0, retried.stderr
+        assert json.loads(retried.stdout)["title"] == "Interrupted"
+        assert len(list(owner_dir.glob("*.json"))) == 1
+
+        hold_text = threading.Event()
+        stored_text = threading.Event()
+        _, text_proxy_url = self._start_lost_first_reply_proxy(
+            hold_first=hold_text,
+            first_stored=stored_text,
+        )
+        text_proc = subprocess.Popen(
+            [
+                self.cli_bin,
+                "create",
+                f"--endpoint={text_proxy_url}",
+                "--subject=ana-sigint-text",
+                "--title=TextInterrupt",
+                "--body=Text mode",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=self._cli_env(text_proxy_url),
+        )
+        try:
+            assert stored_text.wait(timeout=10.0), "proxy did not forward text CreateNote in time"
+            text_proc.send_signal(signal.SIGINT)
+            text_stdout, text_stderr = text_proc.communicate(timeout=10.0)
+        finally:
+            hold_text.set()
+            if text_proc.poll() is None:
+                text_proc.kill()
+                text_proc.wait(timeout=5.0)
+
+        assert text_proc.returncode == _SIGINT_EXIT, f"stdout={text_stdout!r} stderr={text_stderr!r}"
+        assert text_stdout == ""
+        assert "Traceback" not in text_stderr
+        assert "notes-cli: rpc error [canceled]: request interrupted" in text_stderr
+        assert "notes-cli: request_id: " in text_stderr
 
 
 if __name__ == "__main__":

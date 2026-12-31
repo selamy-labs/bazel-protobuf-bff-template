@@ -23,7 +23,10 @@ export class Requests {
     } else {
       this.#controller = controller;
     }
-    return { signal: controller.signal, current: () => this.#controller === controller };
+    return {
+      signal: controller.signal,
+      current: () => this.#controller === controller,
+    };
   }
 
   /** Cancels the request in flight, if any. Its result, if it still arrives, is ignored. */
@@ -55,4 +58,124 @@ export async function latest<T>(
     settled = { ok: false, reason };
   }
   return attempt.current() ? settled : null;
+}
+
+function generateRequestId(): string {
+  const bytes = new Uint8Array(16);
+  globalThis.crypto.getRandomValues(bytes);
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+const pendingCreateStorageKey = "notes.create.pending";
+
+type PendingStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+function browserSessionStorage(): PendingStorage | null {
+  try {
+    return (globalThis as { sessionStorage?: PendingStorage }).sessionStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Retains one idempotency key for a pending note creation across lost replies and tab reloads.
+ * Keyed by a digest of (sessionScope, title, body) so raw note text and credentials never touch
+ * browser storage, and cleared on confirmed completion, clear refusal, or session change.
+ */
+export class CreateKey {
+  #pending: { fingerprint: string; requestId: string } | null = null;
+  #generation = 0;
+  readonly #generate: () => string;
+  readonly #storage: PendingStorage | null;
+  readonly #digest: (text: string) => Promise<string>;
+
+  constructor(
+    options: {
+      generate?: () => string;
+      storage?: PendingStorage | null;
+      digest?: (text: string) => Promise<string>;
+    } = {},
+  ) {
+    this.#generate = options.generate ?? generateRequestId;
+    this.#storage = options.storage === undefined ? browserSessionStorage() : options.storage;
+    this.#digest = options.digest ?? sha256Hex;
+  }
+
+  #readStored(fingerprint: string): string | null {
+    try {
+      const raw = this.#storage?.getItem(pendingCreateStorageKey);
+      if (!raw) {
+        return null;
+      }
+      const parsed: unknown = JSON.parse(raw);
+      if (
+        typeof parsed === "object" &&
+        parsed !== null &&
+        "fingerprint" in parsed &&
+        "requestId" in parsed &&
+        parsed.fingerprint === fingerprint &&
+        typeof parsed.requestId === "string" &&
+        parsed.requestId.length > 0
+      ) {
+        return parsed.requestId;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  #writeStored(fingerprint: string, requestId: string): void {
+    try {
+      this.#storage?.setItem(pendingCreateStorageKey, JSON.stringify({ fingerprint, requestId }));
+    } catch {
+      // Storage unavailable (quota or disabled): keep in-memory retention.
+    }
+  }
+
+  /**
+   * Returns the retained key for an unchanged scope and payload, allocates a fresh one,
+   * or returns null if clear() invalidated this computation while digesting.
+   */
+  async forPayload(scope: string, title: string, body: string): Promise<string | null> {
+    const generation = this.#generation;
+    const fingerprint = await this.#digest(JSON.stringify([scope, title, body]));
+    if (generation !== this.#generation) {
+      return null;
+    }
+    if (this.#pending !== null && this.#pending.fingerprint === fingerprint) {
+      return this.#pending.requestId;
+    }
+    const stored = this.#readStored(fingerprint);
+    if (stored !== null) {
+      this.#pending = { fingerprint, requestId: stored };
+      return stored;
+    }
+    const requestId = this.#generate();
+    this.#pending = { fingerprint, requestId };
+    this.#writeStored(fingerprint, requestId);
+    return requestId;
+  }
+
+  /** Invalidates in-flight key allocations without removing persisted session storage. */
+  invalidate(): void {
+    this.#generation += 1;
+    this.#pending = null;
+  }
+
+  /** Clears the retained key in memory and session storage and invalidates suspended calls. */
+  clear(): void {
+    this.invalidate();
+    try {
+      this.#storage?.removeItem(pendingCreateStorageKey);
+    } catch {
+      // Ignore storage errors on clear.
+    }
+  }
 }

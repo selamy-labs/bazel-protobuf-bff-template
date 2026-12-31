@@ -124,14 +124,39 @@ test("a deep link carrying another tab's answer is refused", async ({ page, stac
 });
 
 test("an ended session is forgotten, and the page says so", async ({ notes, stack }) => {
-  stack.issuer.ttlSeconds = 1;
+  stack.issuer.ttlSeconds = 2;
   try {
     await signIn(notes, stack, "ana");
   } finally {
     stack.issuer.ttlSeconds = 3600;
   }
-  await notes.waitForTimeout(1500);
-  await createNote(notes, "too late");
+  let abortFirst = true;
+  await notes.route("**/template.notes.v1.NoteService/CreateNote", async (route) => {
+    if (abortFirst) {
+      abortFirst = false;
+      await route.abort("failed");
+      return;
+    }
+    await route.continue();
+  });
+  await createNote(notes, "before expiry", "secret draft");
+  await expect(notes.getByTestId("failure")).toHaveText("The service is unavailable. Try again.");
+  expect(await notes.evaluate(() => sessionStorage.getItem("notes.create.pending"))).not.toBeNull();
+  await notes.getByLabel("Name").fill("notes/old");
+
+  await expect(notes.getByRole("status")).toHaveText("Not signed in.", { timeout: 5000 });
+  await expect(notes.getByLabel("Title")).toHaveValue("");
+  await expect(notes.getByLabel("Body")).toHaveValue("");
+  await expect(notes.getByLabel("Name")).toHaveValue("");
+  await expect(notes.getByTestId("failure")).toHaveCount(0);
+  expect(await notes.evaluate(() => sessionStorage.getItem("notes.create.pending"))).toBeNull();
+
+  const [request] = await Promise.all([
+    notes.waitForRequest((r) => r.url().endsWith("/CreateNote")),
+    createNote(notes, "too late", "signed out send"),
+  ]);
+  expect(request.headers()["authorization"]).toBeUndefined();
+  expect(request.postDataJSON()?.requestId ?? "").toBe("");
   await expect(notes.getByRole("alert")).toHaveText(refused);
   await expect(notes.getByRole("status")).toHaveText("Not signed in.");
 });
@@ -249,4 +274,320 @@ test("cross-origin sign-in uses only BFF Connect RPCs and blocks direct issuer f
       ),
     ).toBe(true);
   }
+});
+
+test("expiry while digest is pending invalidates the in-flight create", async ({
+  notes,
+  stack,
+}) => {
+  await notes.addInitScript(() => {
+    const subtle = window.crypto?.subtle;
+    if (!subtle) {
+      return;
+    }
+    const origDigest = subtle.digest.bind(subtle);
+    window.__holdNextDigest = false;
+    window.__digestHeld = false;
+    window.__releaseHeldDigest = null;
+    subtle.digest = async (algorithm, data) => {
+      if (window.__holdNextDigest) {
+        window.__holdNextDigest = false;
+        window.__digestHeld = true;
+        await new Promise((resolve) => {
+          window.__releaseHeldDigest = () => {
+            window.__digestHeld = false;
+            resolve();
+          };
+        });
+      }
+      return origDigest(algorithm, data);
+    };
+  });
+
+  stack.issuer.ttlSeconds = 2;
+  try {
+    await signIn(notes, stack, "ana");
+  } finally {
+    stack.issuer.ttlSeconds = 3600;
+  }
+
+  let createRequests = 0;
+  notes.on("request", (request) => {
+    if (request.url().endsWith("/CreateNote")) {
+      createRequests += 1;
+    }
+  });
+
+  await notes.evaluate(() => {
+    window.__holdNextDigest = true;
+  });
+  await createNote(notes, "Expires mid-digest", "must cancel");
+  await notes.waitForFunction(() => window.__digestHeld === true);
+
+  await expect(notes.getByRole("status")).toHaveText("Not signed in.", { timeout: 5000 });
+  await notes.evaluate(() => window.__releaseHeldDigest?.());
+  await notes.waitForTimeout(100);
+
+  expect(createRequests).toBe(0);
+  await expect(notes.getByLabel("Title")).toHaveValue("");
+  await expect(notes.getByLabel("Body")).toHaveValue("");
+  expect(await notes.evaluate(() => sessionStorage.getItem("notes.create.pending"))).toBeNull();
+});
+
+test("sleep and wake clear expired session drafts and pending key", async ({ notes, stack }) => {
+  await notes.addInitScript(() => {
+    const realNow = Date.now.bind(Date);
+    window.__fixedNow = null;
+    Date.now = () => window.__fixedNow ?? realNow();
+  });
+
+  stack.issuer.ttlSeconds = 30;
+  try {
+    await signIn(notes, stack, "ana");
+  } finally {
+    stack.issuer.ttlSeconds = 3600;
+  }
+
+  let abortFirst = true;
+  await notes.route("**/template.notes.v1.NoteService/CreateNote", async (route) => {
+    if (abortFirst) {
+      abortFirst = false;
+      await route.abort("failed");
+      return;
+    }
+    await route.continue();
+  });
+
+  await createNote(notes, "before sleep", "private draft");
+  await expect(notes.getByTestId("failure")).toHaveText("The service is unavailable. Try again.");
+  expect(await notes.evaluate(() => sessionStorage.getItem("notes.create.pending"))).not.toBeNull();
+  await notes.getByLabel("Name").fill("notes/sleep");
+
+  // Wake via visibilitychange clears the expired session, fields, and retained key.
+  await notes.evaluate(() => {
+    const session = JSON.parse(sessionStorage.getItem("signin.session") ?? "null");
+    window.__fixedNow = session.expiresAt + 1000;
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => "visible",
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+
+  await expect(notes.getByRole("status")).toHaveText("Not signed in.");
+  await expect(notes.getByLabel("Title")).toHaveValue("");
+  await expect(notes.getByLabel("Body")).toHaveValue("");
+  await expect(notes.getByLabel("Name")).toHaveValue("");
+  await expect(notes.getByTestId("failure")).toHaveCount(0);
+  expect(await notes.evaluate(() => sessionStorage.getItem("notes.create.pending"))).toBeNull();
+
+  // Wake via window focus also clears an expired session and draft.
+  await notes.reload();
+  stack.issuer.ttlSeconds = 30;
+  try {
+    await signIn(notes, stack, "ana");
+  } finally {
+    stack.issuer.ttlSeconds = 3600;
+  }
+  await notes.getByLabel("Title").fill("focus wake draft");
+  await notes.evaluate(() => {
+    const session = JSON.parse(sessionStorage.getItem("signin.session") ?? "null");
+    window.__fixedNow = session.expiresAt + 1000;
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect(notes.getByRole("status")).toHaveText("Not signed in.");
+  await expect(notes.getByLabel("Title")).toHaveValue("");
+});
+
+test("exact-deadline expiry stops CreateNote and GetNote at credential check and clears fields", async ({
+  notes,
+  stack,
+}) => {
+  await notes.addInitScript(() => {
+    const realNow = Date.now.bind(Date);
+    window.__fixedNow = null;
+    Date.now = () => window.__fixedNow ?? realNow();
+  });
+
+  let createCalls = 0;
+  let openCalls = 0;
+  notes.on("request", (request) => {
+    if (request.url().endsWith("/CreateNote")) {
+      createCalls += 1;
+    }
+    if (request.url().endsWith("/GetNote")) {
+      openCalls += 1;
+    }
+  });
+
+  stack.issuer.ttlSeconds = 30;
+  try {
+    await signIn(notes, stack, "ana");
+  } finally {
+    stack.issuer.ttlSeconds = 3600;
+  }
+
+  await notes.getByLabel("Title").fill("at deadline");
+  await notes.getByLabel("Body").fill("private text");
+  await notes.getByLabel("Name").fill("notes/deadline");
+  await notes.evaluate(() => {
+    const session = JSON.parse(sessionStorage.getItem("signin.session") ?? "null");
+    window.__fixedNow = session.expiresAt;
+  });
+  await expect(notes.getByTestId("signed-in")).toHaveText("Signed in as ana");
+  await notes.getByRole("button", { name: "Create note" }).click();
+
+  await expect(notes.getByRole("alert")).toHaveText(refused);
+  await expect(notes.getByRole("status")).toHaveText("Not signed in.");
+  expect(createCalls).toBe(0);
+  await expect(notes.getByLabel("Title")).toHaveValue("");
+  await expect(notes.getByLabel("Body")).toHaveValue("");
+  await expect(notes.getByLabel("Name")).toHaveValue("");
+  expect(await notes.evaluate(() => sessionStorage.getItem("notes.create.pending"))).toBeNull();
+
+  await notes.reload();
+  stack.issuer.ttlSeconds = 30;
+  try {
+    await signIn(notes, stack, "ana");
+  } finally {
+    stack.issuer.ttlSeconds = 3600;
+  }
+
+  await notes.getByLabel("Name").fill("notes/deadline-open");
+  await notes.evaluate(() => {
+    const session = JSON.parse(sessionStorage.getItem("signin.session") ?? "null");
+    window.__fixedNow = session.expiresAt;
+  });
+  await expect(notes.getByTestId("signed-in")).toHaveText("Signed in as ana");
+  await notes.getByRole("button", { name: "Open note" }).click();
+
+  await expect(notes.getByRole("alert")).toHaveText(refused);
+  await expect(notes.getByRole("status")).toHaveText("Not signed in.");
+  expect(openCalls).toBe(0);
+  await expect(notes.getByLabel("Name")).toHaveValue("");
+});
+
+test("session expiry during an in-flight save warns and retains the retry key; explicit sign-out clears it", async ({
+  notes,
+  stack,
+}) => {
+  await notes.addInitScript(() => {
+    const realNow = Date.now.bind(Date);
+    window.__fixedNow = null;
+    Date.now = () => window.__fixedNow ?? realNow();
+  });
+
+  const seenRequestIds = [];
+  let holdNext = false;
+  let savedName = "";
+  let markSaved = null;
+  let releaseReply = null;
+
+  await notes.route("**/template.notes.v1.NoteService/CreateNote", async (route) => {
+    const payload = route.request().postDataJSON();
+    seenRequestIds.push(payload?.requestId ?? "");
+    if (!holdNext) {
+      await route.continue();
+      return;
+    }
+    holdNext = false;
+    const response = await route.fetch();
+    expect(response.status()).toBe(200);
+    const bodyText = await response.text();
+    savedName = JSON.parse(bodyText)?.note?.name ?? "";
+    const gate = new Promise((resolve) => {
+      releaseReply = resolve;
+    });
+    markSaved?.();
+    await gate;
+    try {
+      await route.fulfill({
+        status: response.status(),
+        headers: response.headers(),
+        body: bodyText,
+      });
+    } catch {
+      // Request was already aborted by session change on the page.
+    }
+  });
+
+  // Part 1: session expiry mid-save warns and retains the idempotency key for the same user and text.
+  stack.issuer.ttlSeconds = 30;
+  try {
+    await signIn(notes, stack, "ana");
+  } finally {
+    stack.issuer.ttlSeconds = 3600;
+  }
+
+  let savedPromise = new Promise((resolve) => {
+    markSaved = resolve;
+  });
+  holdNext = true;
+  await createNote(notes, "Expired mid-save", "must recover without duplicating");
+  await savedPromise;
+  expect(savedName).toMatch(/^notes\//);
+
+  await notes.evaluate(() => {
+    const session = JSON.parse(sessionStorage.getItem("signin.session") ?? "null");
+    window.__fixedNow = session.expiresAt + 1000;
+    window.dispatchEvent(new Event("focus"));
+  });
+
+  await expect(notes.getByTestId("sign-in").getByRole("status")).toHaveText("Not signed in.", {
+    timeout: 6000,
+  });
+  await expect(notes.getByTestId("failure")).toHaveText(
+    "Your session ended before the answer arrived. The note may have been saved.",
+  );
+  await expect(notes.getByLabel("Title")).toHaveValue("");
+  await expect(notes.getByLabel("Body")).toHaveValue("");
+  await expect(notes.getByLabel("Name")).toHaveValue("");
+
+  const stored = await notes.evaluate(() => sessionStorage.getItem("notes.create.pending"));
+  expect(stored).not.toBeNull();
+  expect(stored).not.toContain("Expired mid-save");
+  expect(stored).not.toContain("must recover without duplicating");
+
+  releaseReply?.();
+  await notes.waitForTimeout(100);
+  await expect(notes.getByTestId("note")).toHaveCount(0);
+  await expect(notes.getByTestId("failure")).toHaveText(
+    "Your session ended before the answer arrived. The note may have been saved.",
+  );
+
+  await notes.evaluate(() => {
+    window.__fixedNow = null;
+  });
+  await signIn(notes, stack, "ana");
+  await createNote(notes, "Expired mid-save", "must recover without duplicating");
+  await expect(notes.getByTestId("note-name")).toHaveText(savedName);
+  expect(seenRequestIds[0]).toMatch(/^[a-f0-9]{32}$/);
+  expect(seenRequestIds[1]).toBe(seenRequestIds[0]);
+  expect(await notes.evaluate(() => sessionStorage.getItem("notes.create.pending"))).toBeNull();
+
+  // Part 2: explicit sign-out mid-save clears the retained retry key.
+  savedPromise = new Promise((resolve) => {
+    markSaved = resolve;
+  });
+  holdNext = true;
+  await createNote(notes, "Signed out mid-save", "must clear pending key");
+  await savedPromise;
+
+  await notes.getByRole("button", { name: "Sign out" }).click();
+  await expect(notes.getByTestId("sign-in").getByRole("status")).toHaveText("Not signed in.");
+  await expect(notes.getByTestId("failure")).toHaveCount(0);
+  await expect(notes.getByLabel("Title")).toHaveValue("");
+  await expect(notes.getByLabel("Body")).toHaveValue("");
+  await expect(notes.getByLabel("Name")).toHaveValue("");
+  expect(await notes.evaluate(() => sessionStorage.getItem("notes.create.pending"))).toBeNull();
+
+  releaseReply?.();
+  await notes.waitForTimeout(100);
+  await expect(notes.getByTestId("note")).toHaveCount(0);
+
+  await signIn(notes, stack, "ana");
+  await createNote(notes, "Signed out mid-save", "must clear pending key");
+  await expect(notes.getByTestId("note")).toBeVisible();
+  expect(seenRequestIds[3]).toMatch(/^[a-f0-9]{32}$/);
+  expect(seenRequestIds[3]).not.toBe(seenRequestIds[2]);
 });

@@ -31,6 +31,11 @@ tools/bootstrap/bazel.sh run //clients/python/notes_cli -- \
   --body="Created from Python CLI."
 ```
 
+Each `create` sends a `request_id` (auto-generated when `--request_id` is omitted) and prints it on
+RPC failure or `Ctrl+C` (`SIGINT`, exit code `130`) so retrying after an uncertain/lost reply with
+`--request_id=<key>` returns the original note without creating a duplicate. Do not reuse a key
+after a clear refusal (`already_exists`, `invalid_argument`, `unauthenticated`).
+
 Read a note by resource name (`notes/<id>`):
 
 ```sh

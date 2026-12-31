@@ -28,7 +28,7 @@ function Development({ baseUrl }: { baseUrl: string }): ReactElement {
     <>
       <TestIdentity subject={subject} onChange={setSubject} />
       <ErrorBoundary>
-        <App client={client} />
+        <App client={client} sessionScope={subject === "" ? null : `dev:${subject}`} />
         {window.location.hash === plantedRenderError ? <RenderFault /> : null}
       </ErrorBoundary>
     </>

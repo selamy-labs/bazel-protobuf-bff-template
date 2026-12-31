@@ -14,10 +14,21 @@ import {
   type SignInTransport,
 } from "./oidc.js";
 
+/** Thrown by credential() when a previously active session has just expired at call time. */
+export class SessionExpiredError extends Error {
+  constructor() {
+    super("Authentication is required.");
+    this.name = "SessionExpiredError";
+  }
+}
+
+/** Why the user is signed out, when that transition just happened. */
+export type SessionEnd = "none" | "sign-out" | "expired" | "expired-on-call";
+
 /** What the sign-in is doing, or last did. Each state renders differently, and none is implied. */
 type SignInState =
   | { status: "unconfigured" }
-  | { status: "signed-out" }
+  | { status: "signed-out"; endedBy?: Exclude<SessionEnd, "none"> }
   | { status: "completing" }
   | { status: "signed-in"; session: Session }
   | { status: "failed"; reason: Reason };
@@ -36,7 +47,7 @@ function browserPorts(client: SignInTransport): Ports {
     client,
     storage: sessionStorage,
     crypto,
-    now: Date.now,
+    now: () => Date.now(),
   };
 }
 
@@ -74,6 +85,7 @@ export type SignIn = {
 export function useSignIn(config: SignInConfig | undefined, client: SignInTransport): SignIn {
   const ports = useMemo(() => browserPorts(client), [client]);
   const [state, setState] = useState<SignInState>(() => initial(config, ports));
+  const signedInRef = useRef(state.status === "signed-in");
   // A return is answered once: the effect runs once even where React mounts twice to check effects.
   const answered = useRef(false);
   useEffect(() => {
@@ -85,16 +97,59 @@ export function useSignIn(config: SignInConfig | undefined, client: SignInTransp
     // The query carried the issuer's answer; the address shown is the page's own again.
     history.replaceState(null, "", redirectUri());
     complete(config, back, ports)
-      .then((session) => setState({ status: "signed-in", session }))
+      .then((session) => {
+        signedInRef.current = true;
+        setState({ status: "signed-in", session });
+      })
       .catch((error: unknown) => setState(failed(error)));
   }, [config, ports]);
-  // The session may have ended since it was shown: a call then goes without a credential, and the panel says so.
+  // Re-check expiry in short steps and on focus/visibility so wake from sleep clears stale drafts.
+  useEffect(() => {
+    if (state.status !== "signed-in") {
+      return;
+    }
+    const maxStepMs = 5_000;
+    let timer = 0;
+    const check = (): void => {
+      window.clearTimeout(timer);
+      const remaining = state.session.expiresAt - ports.now();
+      if (remaining <= 0) {
+        if (current(ports, config) === null) {
+          signedInRef.current = false;
+          setState((shown) =>
+            shown.status === "signed-in" ? { status: "signed-out", endedBy: "expired" } : shown,
+          );
+        }
+        return;
+      }
+      timer = window.setTimeout(check, Math.min(remaining, maxStepMs));
+    };
+    const onVisibility = (): void => {
+      if (document.visibilityState !== "hidden") {
+        check();
+      }
+    };
+    check();
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", check);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", check);
+    };
+  }, [state, ports, config]);
+  // Last look at the credential: if a signed-in session just expired, stop the call here.
   const credential = useCallback(() => {
     const session = current(ports, config);
-    if (session === null) {
-      setState((shown) => (shown.status === "signed-in" ? { status: "signed-out" } : shown));
+    if (session !== null) {
+      return session.credential;
     }
-    return session?.credential ?? null;
+    if (signedInRef.current) {
+      signedInRef.current = false;
+      setState({ status: "signed-out", endedBy: "expired-on-call" });
+      throw new SessionExpiredError();
+    }
+    return null;
   }, [ports, config]);
   const signIn = useCallback(() => {
     if (config === undefined) {
@@ -105,8 +160,9 @@ export function useSignIn(config: SignInConfig | undefined, client: SignInTransp
       .catch((error: unknown) => setState(failed(error)));
   }, [config, ports]);
   const signOut = useCallback(() => {
+    signedInRef.current = false;
     forget(ports);
-    setState({ status: "signed-out" });
+    setState({ status: "signed-out", endedBy: "sign-out" });
   }, [ports]);
   return { state, credential, signIn, signOut };
 }

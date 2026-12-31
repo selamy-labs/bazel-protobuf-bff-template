@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import uuid
 from collections.abc import Sequence
 
 from absl import app, flags
@@ -46,6 +47,11 @@ _BODY = flags.DEFINE_string(
     "",
     "Note body text for the `create` command.",
 )
+_REQUEST_ID = flags.DEFINE_string(
+    "request_id",
+    "",
+    "Optional idempotency key for `create` (generated if omitted; reuse on retry after a lost reply).",
+)
 _NAME = flags.DEFINE_string(
     "name",
     "",
@@ -70,10 +76,26 @@ def _usage_error(message: str) -> int:
     print(f"notes-cli: usage error: {message}", file=sys.stderr)
     print(
         "usage: NOTES_BFF_ORIGIN=<origin> notes_cli <create|get> "
-        "[--endpoint=<url>] [--subject=<id>|--bearer_token=<tok>]",
+        "[--endpoint=<url>] [--subject=<id>|--bearer_token=<tok>] [--request_id=<key>]",
         file=sys.stderr,
     )
     return 2
+
+
+def _validate_command(argv: Sequence[str]) -> tuple[str | None, str | None]:
+    if len(argv) < 2:
+        return None, "missing command; expected `create` or `get`"
+    if len(argv) > 2:
+        return None, f"unexpected positional arguments: {' '.join(argv[2:])}"
+    command = argv[1]
+    if command not in ("create", "get"):
+        return None, f"unknown command {command!r}; expected `create` or `get`"
+    if command == "get":
+        if _REQUEST_ID.value:
+            return None, "--request_id is only valid for `create`"
+        if not _NAME.value.strip():
+            return None, "--name is required for `get`"
+    return command, None
 
 
 def _format_note(note: notes_pb2.Note, output_format: str) -> str:
@@ -90,31 +112,34 @@ def _format_note(note: notes_pb2.Note, output_format: str) -> str:
     )
 
 
-def _print_connect_error(err: notes_connect.ConnectError, output_format: str) -> None:
+def _print_connect_error(
+    err: notes_connect.ConnectError,
+    output_format: str,
+    *,
+    request_id: str = "",
+) -> None:
     if output_format == "json":
-        payload = {
-            "error": {
-                "code": err.code,
-                "message": err.message,
-                "violations": [{"field": v.field, "rule_id": v.rule_id, "message": v.message} for v in err.violations],
-            }
+        error_doc: dict[str, object] = {
+            "code": err.code,
+            "message": err.message,
+            "violations": [{"field": v.field, "rule_id": v.rule_id, "message": v.message} for v in err.violations],
         }
-        print(json.dumps(payload, sort_keys=True), file=sys.stderr)
+        if request_id:
+            error_doc["request_id"] = request_id
+        print(json.dumps({"error": error_doc}, sort_keys=True), file=sys.stderr, flush=True)
         return
-    print(f"notes-cli: rpc error [{err.code}]: {err.message}", file=sys.stderr)
+    print(f"notes-cli: rpc error [{err.code}]: {err.message}", file=sys.stderr, flush=True)
+    if request_id:
+        print(f"notes-cli: request_id: {request_id}", file=sys.stderr, flush=True)
     for violation in err.violations:
         location = violation.field or "<request>"
-        print(f"  violation {location} ({violation.rule_id}): {violation.message}", file=sys.stderr)
+        print(f"  violation {location} ({violation.rule_id}): {violation.message}", file=sys.stderr, flush=True)
 
 
 def execute(argv: Sequence[str]) -> int:
-    if len(argv) < 2:
-        return _usage_error("missing command; expected `create` or `get`")
-    if len(argv) > 2:
-        return _usage_error(f"unexpected positional arguments: {' '.join(argv[2:])}")
-    command = argv[1]
-    if command not in ("create", "get"):
-        return _usage_error(f"unknown command {command!r}; expected `create` or `get`")
+    command, usage_err = _validate_command(argv)
+    if usage_err is not None or command is None:
+        return _usage_error(usage_err or "invalid arguments")
     try:
         endpoint, configured_origin = _resolve_endpoint(_ENDPOINT.value)
         client = notes_connect.NoteServiceClient(
@@ -127,19 +152,26 @@ def execute(argv: Sequence[str]) -> int:
     except ValueError as err:
         return _usage_error(str(err))
 
+    request_id = ""
     try:
         if command == "create":
+            request_id = _REQUEST_ID.value or str(uuid.uuid4())
             request = notes_pb2.CreateNoteRequest(
                 note=notes_pb2.Note(title=_TITLE.value, body=_BODY.value),
+                request_id=request_id,
             )
             response = client.create_note(request)
         else:
-            if not _NAME.value.strip():
-                return _usage_error("--name is required for `get`")
-            request = notes_pb2.GetNoteRequest(name=_NAME.value)
-            response = client.get_note(request)
+            response = client.get_note(notes_pb2.GetNoteRequest(name=_NAME.value))
+    except KeyboardInterrupt:
+        _print_connect_error(
+            notes_connect.ConnectError("canceled", "request interrupted"),
+            _OUTPUT.value,
+            request_id=request_id,
+        )
+        return 130
     except notes_connect.ConnectError as err:
-        _print_connect_error(err, _OUTPUT.value)
+        _print_connect_error(err, _OUTPUT.value, request_id=request_id)
         return 1
 
     print(_format_note(response.note, _OUTPUT.value))
