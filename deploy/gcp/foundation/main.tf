@@ -18,6 +18,7 @@ resource "google_project_service" "required" {
     "compute.googleapis.com",
     "iam.googleapis.com",
     "run.googleapis.com",
+    "secretmanager.googleapis.com",
     "storage.googleapis.com",
   ])
   project            = google_project.bff.project_id
@@ -124,6 +125,39 @@ resource "google_storage_bucket_iam_member" "runtime_notes_viewer" {
   bucket = google_storage_bucket.notes.name
   role   = "roles/storage.objectViewer"
   member = "serviceAccount:${google_service_account.runtime.email}"
+}
+
+# Empty Secret Manager containers for hosted DEV runtime dependencies (docs/dev-real-dependencies.md).
+# Never declare google_secret_manager_secret_version here; secret values are created out-of-band by
+# the project owner / operator. Access is granted exclusively to bff-runtime (never publisher/deployer).
+resource "google_secret_manager_secret" "dev_runtime" {
+  for_each  = var.dev_secret_ids
+  project   = google_project.bff.project_id
+  secret_id = each.value
+
+  labels = {
+    managed_by  = "opentofu"
+    environment = "dev"
+    component   = "bff"
+  }
+
+  replication {
+    user_managed {
+      replicas {
+        location = var.region
+      }
+    }
+  }
+
+  depends_on = [google_project_service.required["secretmanager.googleapis.com"]]
+}
+
+resource "google_secret_manager_secret_iam_member" "runtime_secret_accessor" {
+  for_each  = google_secret_manager_secret.dev_runtime
+  project   = google_project.bff.project_id
+  secret_id = each.value.secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.runtime.email}"
 }
 
 # Isolated development deployer: scoped strictly to the dev Cloud Run service and acting as runtime.

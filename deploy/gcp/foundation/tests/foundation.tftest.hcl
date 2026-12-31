@@ -59,6 +59,37 @@ run "foundation_enforces_isolation_private_storage_and_separated_identities" {
     condition     = output.contract_v1.version == 1 && output.contract_v1.project_id == "example-bff-hosted-000000" && output.contract_v1.region == "example-region1"
     error_message = "The contract_v1 output must bind to the dedicated project and schema version 1."
   }
+
+  assert {
+    condition     = google_project_service.required["secretmanager.googleapis.com"].service == "secretmanager.googleapis.com"
+    error_message = "Foundation must enable secretmanager.googleapis.com for empty DEV secret containers."
+  }
+
+  assert {
+    condition     = length(google_secret_manager_secret.dev_runtime) == 2 && output.dev_secret_ids == tolist(["bff-dev-oidc-client-secret", "bff-dev-oidc-webhook-secret"])
+    error_message = "Foundation must declare the documented empty DEV Secret Manager containers by default."
+  }
+
+  assert {
+    condition = alltrue([
+      for id, secret in google_secret_manager_secret.dev_runtime :
+      secret.project == "example-bff-hosted-000000" &&
+      secret.secret_id == id &&
+      secret.replication[0].user_managed[0].replicas[0].location == "example-region1"
+    ])
+    error_message = "Every empty DEV Secret Manager container must be regionalized to var.region in var.project_id."
+  }
+
+  assert {
+    condition = length(google_secret_manager_secret_iam_member.runtime_secret_accessor) == 2 && alltrue([
+      for id, binding in google_secret_manager_secret_iam_member.runtime_secret_accessor :
+      binding.project == "example-bff-hosted-000000" &&
+      binding.secret_id == id &&
+      binding.role == "roles/secretmanager.secretAccessor" &&
+      binding.member == "serviceAccount:${google_service_account.runtime.email}"
+    ])
+    error_message = "Secret Manager access must bind roles/secretmanager.secretAccessor exclusively to bff-runtime."
+  }
 }
 
 run "rejects_handoff_bucket_reusing_notes_bucket" {
@@ -82,5 +113,30 @@ run "rejects_handoff_bucket_reusing_state_bucket" {
 
   expect_failures = [
     google_storage_bucket.release_handoffs,
+  ]
+}
+
+run "allows_empty_dev_secret_ids_for_non_dev_foundation" {
+  command = plan
+
+  variables {
+    dev_secret_ids = []
+  }
+
+  assert {
+    condition     = length(google_secret_manager_secret.dev_runtime) == 0 && length(google_secret_manager_secret_iam_member.runtime_secret_accessor) == 0 && length(output.dev_secret_ids) == 0
+    error_message = "Empty dev_secret_ids must cleanly omit DEV secret containers and IAM bindings."
+  }
+}
+
+run "rejects_invalid_dev_secret_id" {
+  command = plan
+
+  variables {
+    dev_secret_ids = ["INVALID_UPPERCASE_SECRET"]
+  }
+
+  expect_failures = [
+    var.dev_secret_ids,
   ]
 }
