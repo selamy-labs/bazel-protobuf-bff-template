@@ -52,6 +52,7 @@ go_test(
         "//bff/adapters/memory",
         "//bff/adapters/store/object",
         "//bff/identity",
+        "//bff/ports",
         "//bff/server",
         "@com_connectrpc_connect_v2//:connect",
         "@com_connectrpc_connect_v2//connecthttp",

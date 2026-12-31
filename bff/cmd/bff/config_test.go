@@ -509,9 +509,9 @@ func TestShutdownBoundPrecedence(t *testing.T) {
 		env  map[string]string
 		want time.Duration
 	}{
-		{name: "default is 5s", want: 5 * time.Second},
+		{name: "default is 4s", want: 4 * time.Second},
 		{name: "env overrides default", env: map[string]string{"BFF_SHUTDOWN_BOUND": "7s"}, want: 7 * time.Second},
-		{name: "flag overrides env", args: []string{"--shutdown-bound=4s"}, env: map[string]string{"BFF_SHUTDOWN_BOUND": "7s"}, want: 4 * time.Second},
+		{name: "flag overrides env", args: []string{"--shutdown-bound=3s"}, env: map[string]string{"BFF_SHUTDOWN_BOUND": "7s"}, want: 3 * time.Second},
 	}
 	issuer := []string{
 		"--allowed-origin=https://app.example.com",

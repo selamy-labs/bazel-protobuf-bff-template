@@ -40,7 +40,7 @@ const (
 	defaultDeadline = 2 * time.Second
 	maxDeadline     = 10 * time.Second
 	maxRequestBytes = 64 << 10
-	shutdownBound   = 5 * time.Second
+	shutdownBound   = 4 * time.Second
 	maxNotes        = 10000
 	// The managed store's endpoints (spec 012 FR-017): the public bucket API, and the metadata server's token
 	// endpoint where a hosted runtime reads a token for its own identity. Declared once here, required below.
