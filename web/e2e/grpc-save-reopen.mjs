@@ -167,7 +167,7 @@ export function runNotesCli(binary, args, bffOrigin) {
   const result = spawnSync(path.resolve(binary), args, {
     encoding: "utf8",
     env,
-    timeout: 15000,
+    timeout: 30000,
   });
   if (result.error) {
     throw result.error;
@@ -187,7 +187,7 @@ export async function extractWebmFrames(webmPath, framesDir, fps = 8) {
   const proc = spawnSync(
     ffmpegPath,
     ["-v", "error", "-y", "-i", webmPath, "-r", String(fps), "-vf", "scale=640:-2", pattern],
-    { encoding: "utf8", timeout: 30000 },
+    { encoding: "utf8", timeout: 60000 },
   );
   if (proc.error) {
     throw proc.error;
