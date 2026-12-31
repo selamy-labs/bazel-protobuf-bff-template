@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -30,7 +32,127 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 2 && os.Args[1] == SuperviseArg {
 		os.Exit(Supervise(os.Args[2:]))
 	}
+	if len(os.Args) > 2 && os.Args[1] == "__test_helper" {
+		os.Exit(runTestHelper(os.Args[2:]))
+	}
 	os.Exit(m.Run())
+}
+
+func writeReadyFile(path string) error {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte("ready\n"), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func appendMarker(path, line string) error {
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, writeErr := f.WriteString(line)
+	closeErr := f.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	return closeErr
+}
+
+func runTestHelper(args []string) int {
+	if len(args) != 3 {
+		fmt.Fprintf(os.Stderr, "test helper: expected 3 args, got %d\n", len(args))
+		return 2
+	}
+	mode, readyPath, markerPath := args[0], args[1], args[2]
+	switch mode {
+	case "trap-int":
+		ch := make(chan os.Signal, 4)
+		signal.Notify(ch, syscall.SIGINT)
+		if err := writeReadyFile(readyPath); err != nil {
+			fmt.Fprintf(os.Stderr, "test helper: ready: %v\n", err)
+			return 2
+		}
+		for range ch {
+			if err := appendMarker(markerPath, "INT\n"); err != nil {
+				fmt.Fprintf(os.Stderr, "test helper: marker: %v\n", err)
+				return 2
+			}
+		}
+		return 0
+	case "hang-term":
+		signal.Ignore(syscall.SIGTERM)
+		if err := appendMarker(markerPath, "started\n"); err != nil {
+			fmt.Fprintf(os.Stderr, "test helper: marker: %v\n", err)
+			return 2
+		}
+		if err := writeReadyFile(readyPath); err != nil {
+			fmt.Fprintf(os.Stderr, "test helper: ready: %v\n", err)
+			return 2
+		}
+		for {
+			time.Sleep(time.Hour)
+		}
+	default:
+		fmt.Fprintf(os.Stderr, "test helper: unknown mode %q\n", mode)
+		return 2
+	}
+}
+
+type manualDeadline struct {
+	mu       sync.Mutex
+	once     sync.Once
+	done     chan struct{}
+	err      error
+	deadline time.Time
+	timer    *time.Timer
+}
+
+func newManualDeadline(fallback time.Duration) (*manualDeadline, func(), context.CancelFunc) {
+	m := &manualDeadline{
+		done:     make(chan struct{}),
+		deadline: time.Now().Add(fallback),
+	}
+	m.timer = time.AfterFunc(fallback, func() { m.expire(context.DeadlineExceeded) })
+	return m, func() { m.expire(context.DeadlineExceeded) }, func() { m.expire(context.Canceled) }
+}
+
+func (m *manualDeadline) expire(err error) {
+	m.once.Do(func() {
+		m.mu.Lock()
+		m.err = err
+		m.mu.Unlock()
+		m.timer.Stop()
+		close(m.done)
+	})
+}
+
+func (m *manualDeadline) Deadline() (time.Time, bool) { return m.deadline, true }
+func (m *manualDeadline) Done() <-chan struct{}       { return m.done }
+func (m *manualDeadline) Err() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.err
+}
+func (m *manualDeadline) Value(any) any { return nil }
+
+func waitForReadyOrDone(t *testing.T, readyPath string, runDone <-chan struct{}, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		if _, err := os.Stat(readyPath); err == nil {
+			return
+		}
+		select {
+		case <-runDone:
+			t.Fatalf("runner finished before helper wrote %s", readyPath)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for helper readiness file %s", readyPath)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 const baseCheck = `
@@ -480,15 +602,58 @@ func TestPrePushSubtractsFullOnlyTargets(t *testing.T) {
 }
 
 func TestDeadlineInterruptsOnlyOurClientOnce(t *testing.T) {
-	saved := clientGrace
-	clientGrace = 300 * time.Millisecond
-	defer func() { clientGrace = saved }()
+	savedGrace := clientGrace
+	clientGrace = 500 * time.Millisecond
+	defer func() { clientGrace = savedGrace }()
+	savedTimeout := newTimeoutContext
+	defer func() { newTimeoutContext = savedTimeout }()
+
 	h := newHarness(t)
-	signals := filepath.Join(t.TempDir(), "signals")
-	fakeBazel(h, `trap 'echo INT >>`+signals+`' INT; while :; do sleep 0.05; done`)
+	dir := t.TempDir()
+	ready := filepath.Join(dir, "ready")
+	signals := filepath.Join(dir, "signals")
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeBazel(h, fmt.Sprintf("exec %q __test_helper trap-int %q %q", self, ready, signals))
 	options := h.options(bazelCheck("tests", "//...", "STAGE_FULL"), registrypb.Stage_STAGE_FULL)
-	options.Deadline = 500 * time.Millisecond
-	code := h.run(options)
+	options.Deadline = 25 * time.Second
+
+	var (
+		mu      sync.Mutex
+		hits    int
+		trigger func()
+	)
+	newTimeoutContext = func(parent context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+		if d == options.Deadline {
+			ctx, fire, cancel := newManualDeadline(d)
+			mu.Lock()
+			hits++
+			trigger = fire
+			mu.Unlock()
+			return ctx, cancel
+		}
+		return context.WithTimeout(parent, d)
+	}
+
+	var code int
+	runDone := make(chan struct{})
+	go func() {
+		defer close(runDone)
+		code = h.run(options)
+	}()
+
+	waitForReadyOrDone(t, ready, runDone, 10*time.Second)
+	mu.Lock()
+	fire, seen := trigger, hits
+	mu.Unlock()
+	if seen != 1 || fire == nil {
+		t.Fatalf("expected deadline interceptor once, got %d", seen)
+	}
+	fire()
+	<-runDone
+
 	if code != ExitInterrupted {
 		t.Fatalf("exit %d\n%s", code, h.out.String())
 	}
@@ -498,6 +663,9 @@ func TestDeadlineInterruptsOnlyOurClientOnce(t *testing.T) {
 	}
 	if !strings.Contains(h.out.String(), "a shared server is left running") {
 		t.Fatalf("the run must say what it left:\n%s", h.out.String())
+	}
+	if !strings.Contains(h.out.String(), "TIMED_OUT") {
+		t.Fatalf("the run must record deadline expiry as TIMED_OUT:\n%s", h.out.String())
 	}
 }
 
@@ -1958,14 +2126,20 @@ func TestEmptyToolVersionIsAProblem(t *testing.T) {
 // One budget covers every helper: once it has gone, no further helper starts, and each one that did
 // not run is still named, so a skipped version cannot become a PASSED receipt.
 func TestExpiredBudgetStartsNoFurtherHelper(t *testing.T) {
-	saved := bookkeepingBudget
-	bookkeepingBudget = 500 * time.Millisecond
-	defer func() { bookkeepingBudget = saved }()
+	savedTimeout := newTimeoutContext
+	defer func() { newTimeoutContext = savedTimeout }()
+
 	h := committed(newHarness(t))
 	fakeBazel(h, `echo "//a:t   PASSED in 1s"`)
-	starts := filepath.Join(t.TempDir(), "starts")
-	tool := filepath.Join(t.TempDir(), "tool")
-	h.writeAbs(tool, "#!/bin/sh\necho started >>"+starts+"\ntrap '' TERM\nwhile :; do sleep 1; done\n", 0o755)
+	dir := t.TempDir()
+	ready := filepath.Join(dir, "ready")
+	starts := filepath.Join(dir, "starts")
+	tool := filepath.Join(dir, "tool")
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.writeAbs(tool, fmt.Sprintf("#!/bin/sh\nexec %q __test_helper hang-term %q %q\n", self, ready, starts), 0o755)
 	body := bazelCheck("tests", "//a/...", "STAGE_FULL")
 	tools := map[string]string{}
 	names := []string{"HUNGA", "HUNGB", "HUNGC", "HUNGD"}
@@ -1974,9 +2148,49 @@ func TestExpiredBudgetStartsNoFurtherHelper(t *testing.T) {
 		tools[name] = tool
 	}
 	options := h.options(body, registrypb.Stage_STAGE_FULL)
+	options.Deadline = 20 * time.Second
 	options.Tools = tools
 	options.ReceiptPath = filepath.Join(t.TempDir(), "r.json")
-	if code := h.run(options); code == ExitOK {
+
+	var (
+		mu      sync.Mutex
+		hits    int
+		trigger func()
+	)
+	newTimeoutContext = func(parent context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+		if d == bookkeepingBudget {
+			ctx, fire, cancel := newManualDeadline(d)
+			mu.Lock()
+			hits++
+			trigger = fire
+			mu.Unlock()
+			return ctx, cancel
+		}
+		return context.WithTimeout(parent, d)
+	}
+
+	var code int
+	runDone := make(chan struct{})
+	go func() {
+		defer close(runDone)
+		code = h.run(options)
+	}()
+
+	waitForReadyOrDone(t, ready, runDone, 10*time.Second)
+	mu.Lock()
+	fire, seen := trigger, hits
+	mu.Unlock()
+	if seen != 1 || fire == nil {
+		t.Fatalf("expected bookkeeping budget interceptor once, got %d", seen)
+	}
+	fire()
+	select {
+	case <-runDone:
+	case <-time.After(15 * time.Second):
+		t.Fatal("runner did not stop the hanging helper after bookkeeping budget expired")
+	}
+
+	if code == ExitOK {
 		t.Fatalf("a receipt with no tool versions passed\n%s", h.out.String())
 	}
 	data, err := os.ReadFile(starts)
@@ -1991,6 +2205,9 @@ func TestExpiredBudgetStartsNoFurtherHelper(t *testing.T) {
 		t.Fatal("the receipt says PASSED")
 	}
 	problems := strings.Join(receipt.Problems, "\n")
+	if !strings.Contains(problems, strings.ToLower(names[0])+" version: "+context.DeadlineExceeded.Error()) {
+		t.Fatalf("the receipt does not record deadline expiry for %s:\n%s", names[0], problems)
+	}
 	for _, name := range names {
 		if !strings.Contains(problems, strings.ToLower(name)+" version") {
 			t.Fatalf("the receipt does not name %s:\n%s", name, problems)
