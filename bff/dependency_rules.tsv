@@ -1,10 +1,10 @@
 # Each row: graph<TAB>a regular expression for labels that must not appear in that graph's deps.
 production	^//bff/testing|^//web
-api	^//bff|^//web
-ports	^//bff/(adapters|app|cmd|identity|server|testing|transport)|^//api|^@@?[^/]*connect
-identity	^//bff/(adapters|app|cmd|ports|server|testing|transport)|^//api
-memory	^//bff/(app|cmd|server|testing|transport)|^//api
-local	^//bff/(app|cmd|server|testing|transport)|^//api
-app	^//bff/(adapters|cmd|server|testing|transport)|^//api|connect
+proto	^//bff|^//web
+ports	^//bff/(adapters|app|cmd|identity|server|testing|transport)|^//proto|^@@?[^/]*connect
+identity	^//bff/(adapters|app|cmd|ports|server|testing|transport)|^//proto
+memory	^//bff/(app|cmd|server|testing|transport)|^//proto
+local	^//bff/(app|cmd|server|testing|transport)|^//proto
+app	^//bff/(adapters|cmd|server|testing|transport)|^//proto|connect
 transport	^//bff/(adapters|cmd|server|testing)
 server	^//bff/(cmd|testing)

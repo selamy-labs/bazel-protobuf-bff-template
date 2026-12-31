@@ -161,8 +161,8 @@ analyzers and never link here.
 
 | Family                        | Inputs                           | Generators                                                              | Outputs, untracked                                               |
 | ----------------------------- | -------------------------------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| Protobuf to Go and TypeScript | `api/**/*.proto`                 | buf, protoc-gen-go, protoc-gen-connect-go, protoc-gen-es, protovalidate | Go and TypeScript packages under `bazel-bin`                     |
-| Protobuf to Python            | `api/**/*.proto`                 | protoc, `tools/proto/protoc_gen_connect_py.py`, protovalidate           | Python `*_pb2.py` and `*_connect.py` packages under `bazel-bin`  |
+| Protobuf to Go and TypeScript | `proto/**/*.proto`                 | buf, protoc-gen-go, protoc-gen-connect-go, protoc-gen-es, protovalidate | Go and TypeScript packages under `bazel-bin`                     |
+| Protobuf to Python            | `proto/**/*.proto`                 | protoc, `tools/proto/protoc_gen_connect_py.py`, protovalidate           | Python `*_pb2.py` and `*_connect.py` packages under `bazel-bin`  |
 | Pins                          | upstream release metadata        | `tools/pins/gen_multitool_lock.py`, `tools/pins/gen_browser_libs.py`    | `quality/multitool.lock.json`, `tools/browser/debs.bzl`, tracked |
 | Inventory appendices          | lock files and fetched artifacts | `tools/release/inventory_tables.py`                                     | the generated sections below, tracked                            |
 

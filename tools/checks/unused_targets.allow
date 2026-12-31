@@ -17,8 +17,8 @@
 @bff_template_quality//hooks:pin	Exported quality-pin check binary in reusable @bff_template_quality module (quality/rules.textproto)
 
 # Macro-generated @aspect_rules_ts ts_project companion filegroups (output_group = "types"):
-//api:auth_ts_types	Macro-generated ts_project types filegroup for //api:auth_ts
-//api:notes_ts_types	Macro-generated ts_project types filegroup for //api:notes_ts
+//proto:auth_ts_types	Macro-generated ts_project types filegroup for //proto:auth_ts
+//proto:notes_ts_types	Macro-generated ts_project types filegroup for //proto:notes_ts
 //web/app:app_types	Macro-generated ts_project types filegroup for //web/app:app
 //web/app/signin:signin_types	Macro-generated ts_project types filegroup for //web/app/signin:signin
 //web/app/signin:signin_test_types	Macro-generated ts_project types filegroup for //web/app/signin:signin_test

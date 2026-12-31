@@ -1,6 +1,6 @@
 # Contract: Example Notes API (`template.notes.v1`)
 
-The schema in `api/template/notes/v1/notes.proto` is the source of truth. This page adds behavior a
+The schema in `proto/template/notes/v1/notes.proto` is the source of truth. This page adds behavior a
 schema cannot state. Neutral by construction: no product domain, no external identifiers.
 
 ## Service `NoteService`

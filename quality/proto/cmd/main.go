@@ -20,6 +20,7 @@ func main() {
 	flag.StringVar(&reader.Repo, "repo", ".", "repository root")
 	flag.StringVar(&reader.Marker, "marker", "", "marker file, relative to the root")
 	flag.StringVar(&reader.Schema, "schema", "", "schema directory, relative to the root")
+	flag.StringVar(&reader.LegacySchema, "legacy-schema", "", "optional legacy schema directory for historical baseline commits")
 	flag.Parse()
 	if *out == "" || reader.Marker == "" || reader.Schema == "" || flag.NArg() != 0 {
 		flag.Usage()

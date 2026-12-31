@@ -22,7 +22,7 @@ ts_project(
         "//:node_modules/@types/react-dom",
         "//:node_modules/react",
         "//:node_modules/react-dom",
-        "//api:notes_ts",
+        "//proto:notes_ts",
         "//web/app/signin",
         "//web/client",
     ],

@@ -9,7 +9,7 @@
 ## Scope and Boundaries
 
 Make this repository a neutral starting point for thin, typed reference clients over the existing
-`template.notes.v1.NoteService` Protobuf/Connect contract (`api/template/notes/v1/notes.proto`):
+`template.notes.v1.NoteService` Protobuf/Connect contract (`proto/template/notes/v1/notes.proto`):
 
 - **Base loop (always required, zero optional platform SDKs)**:
   - Browser web UI (`//web/app`, spec `005-browser-client`)
@@ -46,7 +46,7 @@ Adds thin opt-in Android (Kotlin/Compose), iOS (SwiftUI), and Desktop (Tauri 2 e
 ## Functional Requirements
 
 - **FR-001 (`#29`)**: The repository MUST provide a pinned Bzlmod `rules_python` toolchain (`3.12`) and hash-locked dependency file (`python/requirements.lock`) inventoried in `docs/provenance.md` with zero unresolved licenses.
-- **FR-002 (`#29`)**: Python Protobuf message and Connect unary RPC client bindings (`//api:notes_py`) MUST be generated at Bazel build time from `api/template/notes/v1/notes.proto` without requiring a host C++ compiler and without committing generated files. The generated unary transport MUST refuse HTTP redirects, require `https://` when sending `--bearer_token` to non-loopback hosts, require HTTP `200` with `Content-Type: application/proto` on unary success responses, and surface protobuf decode failures through the typed `ConnectError` path.
+- **FR-002 (`#29`)**: Python Protobuf message and Connect unary RPC client bindings (`//api:notes_py`) MUST be generated at Bazel build time from `proto/template/notes/v1/notes.proto` without requiring a host C++ compiler and without committing generated files. The generated unary transport MUST refuse HTTP redirects, require `https://` when sending `--bearer_token` to non-loopback hosts, require HTTP `200` with `Content-Type: application/proto` on unary success responses, and surface protobuf decode failures through the typed `ConnectError` path.
 - **FR-003 (`#29`)**: `//clients/python/notes_cli` MUST use `absl-py` for its entrypoint and typed flags (`--endpoint`, `--subject`, `--bearer_token`, `--timeout_seconds`, `--title`, `--body`, `--name`, `--output`), keep domain validation authoritative in the BFF, and restrict `--subject` (`test-identity.*`) fail-closed to loopback endpoints.
 - **FR-004 (`#29`)**: Automated Bazel tests (`//clients/python/notes_cli:cli_test`, `//web/e2e:cli_web_roundtrip_e2e_test`) MUST prove help, invalid invocation refusal, bidirectional CLI↔web create/get by ID, persistence across server restart, typed cross-subject `not_found` refusal, server-side validation violation decoding, `unauthenticated`, and `unavailable` errors on the safe development profile.
 - **FR-005 (`#34`)**: The shared Textual TUI MUST reuse `python/requirements.lock` and `//api:notes_py` in a separate interactive entrypoint verified by headless Textual Pilot tests under Bazel CI.

@@ -1,6 +1,6 @@
 import { Code, ConnectError } from "@connectrpc/connect";
 
-import { ViolationsSchema } from "../../api/buf/validate/validate_pb.js";
+import { ViolationsSchema } from "../../proto/buf/validate/validate_pb.js";
 
 /** What the page shows for a failed call. Each contract error is one kind. */
 export type Failure =

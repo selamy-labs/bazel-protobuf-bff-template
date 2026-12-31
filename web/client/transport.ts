@@ -1,8 +1,8 @@
 import { createClient, type Client, type Interceptor } from "@connectrpc/connect";
 import { createConnectTransport } from "@connectrpc/connect-web";
 
-import { SignInService } from "../../api/template/auth/v1/auth_pb.js";
-import { NoteService } from "../../api/template/notes/v1/notes_pb.js";
+import { SignInService } from "../../proto/template/auth/v1/auth_pb.js";
+import { NoteService } from "../../proto/template/notes/v1/notes_pb.js";
 
 /** Supplies the Authorization value. An adopter connects this to their sign-in. */
 export type CredentialSource = () => string | null;

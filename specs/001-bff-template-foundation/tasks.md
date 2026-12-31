@@ -10,7 +10,7 @@ each with a defect case and its corrected counterpart. Test tasks come first in 
 **Organization**: Phases follow milestones (spec Milestone Map). US2 (contracts) is scheduled
 before US1 because the browser→BFF slice consumes the generated contract. Both are P1.
 **Status**: task boxes record progress. M2 revised T018 and T022: generation uses the pinned buf
-through `tools/proto/defs.bzl`, and the schema lives at `api/template/notes/v1/`
+through `tools/proto/defs.bzl`, and the schema lives at `proto/template/notes/v1/`
 (spec 003 research R1, R4).
 
 ## Format: `[ID] [P?] [Story] Description`
@@ -58,18 +58,18 @@ through `tools/proto/defs.bzl`, and the schema lives at `api/template/notes/v1/`
 
 ### Tests for User Story 2 ⚠️ write first, observe failing
 
-- [x] T016 [P] [US2] Breaking-probe fixtures (field number, type, rename, json_name, removed field without reserve) and compatible-addition fixture in `api/testdata/breaking/`
+- [x] T016 [P] [US2] Breaking-probe fixtures (field number, type, rename, json_name, removed field without reserve) and compatible-addition fixture in `proto/testdata/breaking/`
 - [x] T017 [P] [US2] Baseline-reader tests: immutable SHA via git objects, missing baseline fails closed (exit 4), shallow clone message, explicit bootstrap marker in `quality/proto/baseline_test.go`
 
 ### Implementation for User Story 2
 
-- [x] T018 [US2] buf configuration (`api/buf.yaml`, STANDARD lint, FILE breaking) via rules_buf targets in `api/BUILD.bazel`
+- [x] T018 [US2] buf configuration (`api/buf.yaml`, STANDARD lint, FILE breaking) via rules_buf targets in `proto/BUILD.bazel`
 - [x] T019 [P] [US2] API-style ledger with applicable AIP rules and justified exceptions in `docs/api-style.md`
 - [x] T020 [US2] Spike: connect-go newest v2.x (≥14 days old) with rules_go/gazelle; fall back to v1.21.x only on documented failure; record outcome in `research.md` R-04
 - [x] T021 [US2] Write `api/notes/v1/notes.proto` per `contracts/notes-api.md` with protovalidate rules
 - [x] T022 [US2] Go codegen: `go_proto_library` with connect compiler in `api/notes/v1/BUILD.bazel`
 - [x] T023 [US2] TS codegen with protoc-gen-es v2 rule in `api/notes/v1/BUILD.bazel` and `tools/proto/defs.bzl`
-- [x] T024 [US2] Negative compile gate: TS caller using wrong request type must fail to compile, in `api/testdata/negative/`
+- [x] T024 [US2] Negative compile gate: TS caller using wrong request type must fail to compile, in `proto/testdata/negative/`
 - [x] T025 [US2] Contract-consumer evidence without building the #28 analyzer: each RPC has a production browser caller exercised by e2e (guarantee, via T032) plus a review checklist in `docs/api-style.md`; **adopt the py#28 profile when released** (still open upstream) and contribute this repo's Protobuf/Bazel case as its witness (consumer, fake, generated-only, unsupported path)
 - [x] T026 [US2] Implement baseline reader to pass T017 in `quality/proto/baseline.go`; wire `proto-breaking` into `tools/verify.sh`
 

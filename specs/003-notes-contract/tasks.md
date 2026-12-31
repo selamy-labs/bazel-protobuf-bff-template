@@ -35,7 +35,7 @@ named witness.
 - [x] T011 API-style ledger. **Needs** T003. **Spec** FR-010. **Parent** T019, FR-012. **Witness** human review of `docs/api-style.md`
 - [x] T012 Verifier inventories, provenance. **Needs** T005–T009. **Spec** FR-011. **Parent** FR-021. **Witness** `test-inventory`, receipt `expected_checks`
 - [x] T013 Replace the bootstrap marker. **Needs** T012. **Spec** FR-007. **Parent** T026. **Witness** `proto-breaking` compares with `bb57298`
-- [x] T101 Witness and document every fresh-history route. **Needs** T006. **Spec** FR-006, FR-007. **Parent** T072, FR-027. **Witness** `TestFreshHistoryCopy`, `api/README.md`
+- [x] T101 Witness and document every fresh-history route. **Needs** T006. **Spec** FR-006, FR-007. **Parent** T072, FR-027. **Witness** `TestFreshHistoryCopy`, `proto/README.md`
 - [x] T102 Match rules as JSON types; show that a compile failure names no rule. **Needs** T007. **Spec** FR-008. **Parent** T016. **Witness** `//api:schema_probes_test`
 - [x] T103 Record this execution order honestly. **Spec** —. **Parent** constitution VI. **Witness** this file, reviewed
 

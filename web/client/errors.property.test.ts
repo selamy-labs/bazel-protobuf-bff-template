@@ -13,7 +13,7 @@ import {
   FieldPathSchema,
   ViolationSchema,
   ViolationsSchema,
-} from "../../api/buf/validate/validate_pb.js";
+} from "../../proto/buf/validate/validate_pb.js";
 import { describe, toFailure, type Failure } from "./errors.js";
 import { createNotesClient } from "./transport.js";
 

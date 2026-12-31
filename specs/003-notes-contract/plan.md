@@ -4,7 +4,7 @@
 
 ## Summary
 
-One schema, `api/template/notes/v1/notes.proto`, defines `CreateNote` and `GetNote`. A small Starlark
+One schema, `proto/template/notes/v1/notes.proto`, defines `CreateNote` and `GetNote`. A small Starlark
 rule runs the pinned `buf generate` with one pinned plugin per output, so Go and TypeScript code
 exist only in the build graph. Schema checks run through `tools/checks/native.sh` and are witnessed
 by probes on the real schema. The compatibility baseline is read from Git objects by a Go tool in

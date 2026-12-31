@@ -69,10 +69,10 @@ if [[ "$codegen" != none ]]; then
   while IFS= read -r gf; do
     [[ -n "$gf" ]] || continue
     case "$gf" in
-      */api/template/auth/v1/auth.pb.go | api/template/auth/v1/auth.pb.go) dest="$work/source/api/template/auth/v1/auth.pb.go" ;;
-      */api/template/auth/v1/authv1connect/auth.connect.go | api/template/auth/v1/authv1connect/auth.connect.go) dest="$work/source/api/template/auth/v1/authv1connect/auth.connect.go" ;;
-      */api/template/notes/v1/notes.pb.go | api/template/notes/v1/notes.pb.go) dest="$work/source/api/template/notes/v1/notes.pb.go" ;;
-      */api/template/notes/v1/notesv1connect/notes.connect.go | api/template/notes/v1/notesv1connect/notes.connect.go) dest="$work/source/api/template/notes/v1/notesv1connect/notes.connect.go" ;;
+      */proto/template/auth/v1/auth.pb.go | proto/template/auth/v1/auth.pb.go) dest="$work/source/api/template/auth/v1/auth.pb.go" ;;
+      */proto/template/auth/v1/authv1connect/auth.connect.go | proto/template/auth/v1/authv1connect/auth.connect.go) dest="$work/source/api/template/auth/v1/authv1connect/auth.connect.go" ;;
+      */proto/template/notes/v1/notes.pb.go | proto/template/notes/v1/notes.pb.go) dest="$work/source/api/template/notes/v1/notes.pb.go" ;;
+      */proto/template/notes/v1/notesv1connect/notes.connect.go | proto/template/notes/v1/notesv1connect/notes.connect.go) dest="$work/source/api/template/notes/v1/notesv1connect/notes.connect.go" ;;
       */template/quality/v1/registry.pb.go) dest="$work/source/quality/proto/registrypb/registry.pb.go" ;;
       *) continue ;;
     esac

@@ -27,6 +27,7 @@ on_files() { # on_files <list> <command...>: one invocation over every listed fi
 # quality/proto/registry.proto uses the same schema_path declared in quality/proto/BUILD.bazel.
 proto_module_path() {
   case "$1" in
+    proto/*) printf '%s\n' "${1#proto/}" ;;
     api/*) printf '%s\n' "${1#api/}" ;;
     quality/proto/registry.proto) printf '%s\n' "template/quality/v1/registry.proto" ;;
     *) printf '%s\n' "$1" ;;
@@ -172,7 +173,9 @@ case "$check" in
       format-proto) cd "$scratch/new" && buf format . --exclude-path buf --diff --exit-code ;;
       lint-proto) cd "$scratch/new" && buf lint . --exclude-path buf --error-format=json ;;
       proto-breaking)
-        status="$("$BASELINE" -repo . -marker "$2" -schema "$schema" -out "$scratch/old")"
+        legacy_args=()
+        if [[ -n "${3:-}" ]]; then legacy_args=(-legacy-schema "$3"); fi
+        status="$("$BASELINE" -repo . -marker "$2" -schema "$schema" "${legacy_args[@]}" -out "$scratch/old")"
         echo "proto-breaking: $status"
         if [[ "$status" == bootstrap ]]; then
           echo "proto-breaking: compared nothing; this is the first schema"

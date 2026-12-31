@@ -1,8 +1,8 @@
 // A planted page: one call used directly, one through a type the page declares, and two never used.
 import type { Client } from "@connectrpc/connect";
 
-import type { SignInService } from "../../../../api/template/auth/v1/auth_pb.js";
-import type { NoteService } from "../../../../api/template/notes/v1/notes_pb.js";
+import type { SignInService } from "../../../../proto/template/auth/v1/auth_pb.js";
+import type { NoteService } from "../../../../proto/template/notes/v1/notes_pb.js";
 
 /** A narrower client the page declares for itself. Naming a call here does not use it. */
 type Discovery = {

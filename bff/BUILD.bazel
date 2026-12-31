@@ -1,13 +1,13 @@
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 GRAPHS = {
-    "api": "//api:notes_connect_go",
     "app": "//bff/app",
     "identity": "//bff/identity",
     "local": "//bff/adapters/store/local",
     "memory": "//bff/adapters/memory",
     "ports": "//bff/ports",
     "production": "//bff/cmd/bff",
+    "proto": "//proto:notes_connect_go",
     "server": "//bff/server",
     "transport": "//bff/transport",
 }

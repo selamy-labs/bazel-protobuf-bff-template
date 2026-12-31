@@ -1,7 +1,7 @@
 # Notes Python CLI Reference Client (`#29`)
 
 Thin Python reference CLI for `template.notes.v1.NoteService` built with `absl-py` and Bzlmod
-`rules_python` over build-time generated Protobuf/Connect bindings (`//api:notes_py`).
+`rules_python` over build-time generated Protobuf/Connect bindings (`//proto:notes_py`).
 
 All domain validation (`protovalidate`), persistence, and per-subject isolation stay authoritative
 in the Go BFF (`//bff/cmd/bff-dev` locally, `//bff/cmd/bff` in production).

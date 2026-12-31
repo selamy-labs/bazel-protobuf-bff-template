@@ -396,15 +396,15 @@ fast_real_bazel() {
 
   # Proto lint, TypeScript formatting, and suppression detection run on ordinary commits; prior pre-commit.json is invalidated.
   [[ -f "$repo/.git/bff-template/receipts/pre-commit.json" ]] || die "expected prior pre-commit.json from earlier stage.sh commits"
-  mkdir -p "$repo/api/e2e_bad/v1"
-  printf 'syntax = "proto3";\n\npackage wrong;\n\nmessage Bad {\n  string BadField = 1;\n}\n' >"$repo/api/e2e_bad/v1/bad.proto"
-  in_repo add api/e2e_bad/v1/bad.proto
+  mkdir -p "$repo/proto/e2e_bad/v1"
+  printf 'syntax = "proto3";\n\npackage wrong;\n\nmessage Bad {\n  string BadField = 1;\n}\n' >"$repo/proto/e2e_bad/v1/bad.proto"
+  in_repo add proto/e2e_bad/v1/bad.proto
   step in_repo commit -q -m 'e2e proto lint defect'
   [[ $rc -ne 0 ]] || die "repository prek.toml accepted a proto lint defect"
   needs "lint-proto"
   [[ ! -e "$repo/.git/bff-template/receipts/pre-commit.json" ]] || die "stale pre-commit.json survived ordinary prek.toml pre-commit run"
-  in_repo rm -q --cached api/e2e_bad/v1/bad.proto
-  rm -rf "${repo:?}/api/e2e_bad"
+  in_repo rm -q --cached proto/e2e_bad/v1/bad.proto
+  rm -rf "${repo:?}/proto/e2e_bad"
 
   printf 'export const e2eBad = {a:1}\n' >"$repo/e2e_fixture/bad.ts"
   in_repo add e2e_fixture/bad.ts

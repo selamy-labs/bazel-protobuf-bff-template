@@ -89,7 +89,7 @@ The measured bloat sits in four concrete places:
 | 9 | `golang.org/x/net` | 4,241,542 | 4.05 | 2.5% | Transitive HTTP/2 |
 | 10 | `buf.build/gen/go/bufbuild/protovalidate/...` | 4,012,132 | 3.83 | 2.3% | `bff/transport` validation descriptors |
 
-*(Next notable: `connectrpc.com/connect/v2` `3.46 MiB` + duplicate `connectrpc.com/connect` v1 `2.41 MiB`; `otel/sdk` + OTLP HTTP exporters + `proto/otlp` `12.03 MiB` combined; `go.yaml.in/yaml/v3` `1.71 MiB` via `cel-go/common/env`.)*
+*(Next notable: `connectrpc.com/connect/v2` `3.46 MiB` + duplicate `connectrpc.com/connect` v1 `2.41 MiB`; `otel/sdk` + OTLP HTTP exporters + `go.opentelemetry.io/proto/otlp` `12.03 MiB` combined; `go.yaml.in/yaml/v3` `1.71 MiB` via `cel-go/common/env`.)*
 
 ### Top 10 Largest Unpacked npm Packages (`264.11 MiB` total in `bazel-out/.../node_modules`)
 

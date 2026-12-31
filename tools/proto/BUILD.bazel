@@ -2,7 +2,7 @@ load("@rules_python//python:defs.bzl", "py_binary")
 
 exports_files(
     ["probes_test.sh"],
-    visibility = ["//api:__pkg__"],
+    visibility = ["//proto:__pkg__"],
 )
 
 config_setting(

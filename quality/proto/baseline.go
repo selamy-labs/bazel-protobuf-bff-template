@@ -42,6 +42,9 @@ type Reader struct {
 	Marker string
 	// Schema is the schema directory, relative to Repo.
 	Schema string
+	// LegacySchema is an optional previous schema directory used when reading historical
+	// baseline commits recorded before schemas moved to Schema.
+	LegacySchema string
 }
 
 func unavailable(format string, args ...any) error {
@@ -108,6 +111,9 @@ func (r Reader) checkBootstrap() error {
 	}
 	args := append([]string{"log", "-1", "--format=%H"}, parents...)
 	args = append(args, "--", ":(glob)"+r.Schema+"/**/*.proto")
+	if r.LegacySchema != "" {
+		args = append(args, ":(glob)"+r.LegacySchema+"/**/*.proto")
+	}
 	previous, err := r.git(args...)
 	if err != nil {
 		return unavailable("%v", err)
@@ -119,7 +125,24 @@ func (r Reader) checkBootstrap() error {
 }
 
 func (r Reader) extract(commit, dir string) (int, error) {
-	listing, err := r.git("ls-tree", "-r", "-z", commit, "--", r.Schema+"/")
+	files, err := r.extractFrom(commit, r.Schema, dir)
+	if err != nil {
+		return 0, err
+	}
+	if files == 0 && r.LegacySchema != "" {
+		files, err = r.extractFrom(commit, r.LegacySchema, dir)
+		if err != nil {
+			return 0, err
+		}
+	}
+	if files == 0 {
+		return 0, unavailable("commit %s has no schema under %s", commit, r.Schema)
+	}
+	return files, nil
+}
+
+func (r Reader) extractFrom(commit, schemaDir, dir string) (int, error) {
+	listing, err := r.git("ls-tree", "-r", "-z", commit, "--", schemaDir+"/")
 	if err != nil {
 		return 0, unavailable("%v", err)
 	}
@@ -137,9 +160,9 @@ func (r Reader) extract(commit, dir string) (int, error) {
 		if err != nil {
 			return 0, unavailable("%v", err)
 		}
-		relative, err := filepath.Rel(r.Schema, path)
+		relative, err := filepath.Rel(schemaDir, path)
 		if err != nil || !filepath.IsLocal(relative) {
-			return 0, unavailable("%s is outside %s", path, r.Schema)
+			return 0, unavailable("%s is outside %s", path, schemaDir)
 		}
 		target := filepath.Join(dir, relative)
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
@@ -149,9 +172,6 @@ func (r Reader) extract(commit, dir string) (int, error) {
 			return 0, err
 		}
 		files++
-	}
-	if files == 0 {
-		return 0, unavailable("commit %s has no schema under %s", commit, r.Schema)
 	}
 	return files, nil
 }

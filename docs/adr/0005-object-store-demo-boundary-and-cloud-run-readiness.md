@@ -22,7 +22,7 @@ Two structural gaps sit at the hosted boundary (`specs/README.md` currently reco
 
 ## Decision
 
-1. Keep `bff/ports/store.go` and explicitly document `bff/adapters/store/object` as a zero-DB demo KV adapter; require a PostgreSQL/Firestore `ports.Store` + migration tool (`goose`/`golang-migrate`) before adding any list/query RPC to `api/template/notes/v1/notes.proto`.
+1. Keep `bff/ports/store.go` and explicitly document `bff/adapters/store/object` as a zero-DB demo KV adapter; require a PostgreSQL/Firestore `ports.Store` + migration tool (`goose`/`golang-migrate`) before adding any list/query RPC to `proto/template/notes/v1/notes.proto`.
 2. Close Cloud Run live readiness before declaring DEV/production support:
    - Declare a loopback OpenTelemetry Collector sidecar container in `deploy/gcp/service/main.tf` and allow loopback collector endpoints in `deploy/gcp/inputs` when the sidecar is enabled.
    - Reduce sequential server drain + telemetry shutdown defaults from `5s + 5s` (`10s`) to `4s + 3s` (`7s`), leaving a `3s` margin before Cloud Run SIGKILL.

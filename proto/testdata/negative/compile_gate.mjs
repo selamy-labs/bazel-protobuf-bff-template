@@ -7,7 +7,7 @@ import path from "node:path";
 
 import ts from "typescript";
 
-const caller = path.resolve("api/testdata/negative/caller.ts");
+const caller = path.resolve("proto/testdata/negative/caller.ts");
 const original = readFileSync(caller, "utf8");
 const config = ts.parseJsonConfigFileContent(
   ts.readConfigFile(path.resolve("tsconfig.json"), ts.sys.readFile).config,

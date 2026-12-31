@@ -189,13 +189,13 @@ go_library(
     ],
     importpath = "example.com/bfftemplate/bff/transport",
     deps = [
-        "//api:auth_connect_go",
-        "//api:auth_go",
-        "//api:notes_connect_go",
-        "//api:notes_go",
         "//bff/app",
         "//bff/identity",
         "//bff/ports",
+        "//proto:auth_connect_go",
+        "//proto:auth_go",
+        "//proto:notes_connect_go",
+        "//proto:notes_go",
         "@build_buf_go_protovalidate//:protovalidate",
         "@com_connectrpc_connect_v2//:connect",
         "@com_connectrpc_connect_v2//connecthttp",
@@ -344,7 +344,7 @@ CONNECT_FAKE_DATA = [
     "connect-notes-fake.mjs",
     "//:node_modules/@bufbuild/protobuf",
     "//:node_modules/@connectrpc/connect",
-    "//api:notes_ts",
+    "//proto:notes_ts",
 ]
 
 VIDEO_EVIDENCE_DATA = BROWSER_DATA + CONNECT_FAKE_DATA + [

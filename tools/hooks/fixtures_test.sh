@@ -72,7 +72,7 @@ token() { printf '%s%s' "ghp_" "aB3dE6gH9jK2mN5pQ8sT1vW4yZ7cF0hJ3lN6"; }
 # new_repo <dir> [prek]: one commit and the hooks installed. <dir> may already be initialized.
 new_repo() {
   local dir="$1" prek="${2:-$pinned_prek}"
-  mkdir -p "$dir/src" "$dir/api/a/v1" "$dir/tools/hooks" "$dir/tools/bootstrap" "$dir/tools/speckit" \
+  mkdir -p "$dir/src" "$dir/proto/a/v1" "$dir/tools/hooks" "$dir/tools/bootstrap" "$dir/tools/speckit" \
     "$dir/quality/checks/suppression/testdata"
   # Only this directory counts: the test's temporary directory may sit inside another repository.
   if [[ ! -e "$dir/.git" ]]; then git -C "$dir" init -q -b main; fi
@@ -111,7 +111,7 @@ TOML
   (cd "$dir" && sha256sum tools/speckit/vendored.txt >tools/speckit/scaffold.sha256)
   (cd "$dir" && sha256sum quality/checks/suppression/testdata/fixture.txt >quality/checks/suppression/testdata/fixtures.sha256)
   printf 'package src\n\nfunc Value() int { return 1 }\n' >"$dir/src/app.go"
-  printf 'syntax = "proto3";\n\npackage a.v1;\n\n// Note is a test message.\nmessage Note {\n  // Title of the note.\n  string title = 1;\n}\n' >"$dir/api/a/v1/note.proto"
+  printf 'syntax = "proto3";\n\npackage a.v1;\n\n// Note is a test message.\nmessage Note {\n  // Title of the note.\n  string title = 1;\n}\n' >"$dir/proto/a/v1/note.proto"
   git -C "$dir" add -A
   git -C "$dir" commit -q -m base
   (cd "$dir" && BUILD_WORKSPACE_DIRECTORY="$dir" bash "$install" "$prek" >/dev/null)
@@ -218,12 +218,12 @@ git -C "$r" add src/deep.go
 commit "$r" -q -m corrected
 accepted "the corrected complexity"
 
-printf 'syntax = "proto3";\nmessage {\n' >"$r/api/a/v1/note2.proto"
-git -C "$r" add api/a/v1/note2.proto
+printf 'syntax = "proto3";\nmessage {\n' >"$r/proto/a/v1/note2.proto"
+git -C "$r" add proto/a/v1/note2.proto
 commit "$r" -q -m proto
 rejected "a malformed proto" "format-proto" "note2.proto"
-printf 'syntax = "proto3";\n\npackage a.v1;\n\n// Other is a test message.\nmessage Other {\n  // Title of the other message.\n  string title = 1;\n}\n' >"$r/api/a/v1/note2.proto"
-git -C "$r" add api/a/v1/note2.proto
+printf 'syntax = "proto3";\n\npackage a.v1;\n\n// Other is a test message.\nmessage Other {\n  // Title of the other message.\n  string title = 1;\n}\n' >"$r/proto/a/v1/note2.proto"
+git -C "$r" add proto/a/v1/note2.proto
 commit "$r" -q -m corrected
 accepted "the corrected proto"
 
@@ -673,7 +673,7 @@ if grep -qF 'run-pinned.sh secrets' "$source_root/prek.toml"; then
 
   fast="$work/fast"
   fast_outbase="$work/fast-outbase"
-  mkdir -p "$fast/src" "$fast/api/a/v1" "$fast/web" "$fast/.github/workflows" \
+  mkdir -p "$fast/src" "$fast/proto/a/v1" "$fast/web" "$fast/.github/workflows" \
     "$fast/tools/hooks" "$fast/tools/bootstrap" "$fast/tools/policy" "$fast/tools/speckit" \
     "$fast/quality/checks/suppression/testdata" "$fast/quality/checks/complexity/cmd/complexity" \
     "$fast/quality/checks/command" "$fast/quality/proto" "$fast_outbase"
@@ -684,7 +684,8 @@ if grep -qF 'run-pinned.sh secrets' "$source_root/prek.toml"; then
   cp "$tool_buf_yaml" "$fast/quality/proto/buf.yaml"
   cp "$source_root/tools/hooks/run-pinned.sh" "$source_root/tools/hooks/stage.sh" "$fast/tools/hooks/"
   cp "$source_root/tools/policy/workspace_policy.sh" "$source_root/tools/policy/config_policy.sh" \
-    "$source_root/tools/policy/bazelrc_policy.sh" "$source_root/tools/policy/bazelrc.allow" "$fast/tools/policy/"
+    "$source_root/tools/policy/proto_layout_policy.sh" "$source_root/tools/policy/bazelrc_policy.sh" \
+    "$source_root/tools/policy/bazelrc.allow" "$fast/tools/policy/"
   printf 'package complexity\n' >"$fast/quality/checks/complexity/complexity.go"
   printf 'package main\n' >"$fast/quality/checks/complexity/cmd/complexity/main.go"
   printf 'package command\n' >"$fast/quality/checks/command/command.go"
@@ -772,7 +773,7 @@ exit 2
 SH
   chmod +x "$fast/tools/bootstrap/bazel.sh"
   printf 'package src\n\nfunc Clean() int { return 1 }\n' >"$fast/src/clean.go"
-  printf 'syntax = "proto3";\n\npackage a.v1;\n\n// Note is a test message.\nmessage Note {\n  // Title of the note.\n  string title = 1;\n}\n' >"$fast/api/a/v1/note.proto"
+  printf 'syntax = "proto3";\n\npackage a.v1;\n\n// Note is a test message.\nmessage Note {\n  // Title of the note.\n  string title = 1;\n}\n' >"$fast/proto/a/v1/note.proto"
   git -C "$fast" add -A
   git -C "$fast" commit -q --no-verify -m base
   (cd "$fast" && BUILD_WORKSPACE_DIRECTORY="$fast" bash "$source_root/tools/hooks/install.sh" "$install" "$pinned_prek" >/dev/null)
@@ -805,20 +806,20 @@ SH
   accepted "fast pre-commit accepts cleaned file"
 
   # Previously missed STAGE_PRE_COMMIT checks run on ordinary commits (lint-proto, format-ts, suppression-ban, complexity, typos, format-starlark, shellcheck, actionlint, zizmor).
-  printf 'syntax = "proto3";\n\npackage wrong;\n\nmessage Bad {\n  string BadField = 1;\n}\n' >"$fast/api/a/v1/bad.proto"
-  git -C "$fast" add api/a/v1/bad.proto
+  printf 'syntax = "proto3";\n\npackage wrong;\n\nmessage Bad {\n  string BadField = 1;\n}\n' >"$fast/proto/a/v1/bad.proto"
+  git -C "$fast" add proto/a/v1/bad.proto
   commit "$fast" -q -m 'fast proto lint defect'
   fast_rejected "fast pre-commit rejects proto lint violation" "lint-proto"
-  printf 'syntax = "proto3";\n\npackage a.v1;\n\n// Good is a valid test message.\nmessage Good {\n  // Valid snake_case field.\n  string good_field = 1;\n}\n' >"$fast/api/a/v1/bad.proto"
-  git -C "$fast" add api/a/v1/bad.proto
+  printf 'syntax = "proto3";\n\npackage a.v1;\n\n// Good is a valid test message.\nmessage Good {\n  // Valid snake_case field.\n  string good_field = 1;\n}\n' >"$fast/proto/a/v1/bad.proto"
+  git -C "$fast" add proto/a/v1/bad.proto
   commit "$fast" -q -m 'fast proto lint clean'
   accepted "fast pre-commit accepts valid proto"
-  printf 'syntax = "proto3";\n\npackage wrong;\n\nmessage UntrackedBad {\n  string BadField = 1;\n}\n' >"$fast/api/a/v1/untracked_bad.proto"
-  printf 'syntax = "proto3";\n\npackage a.v1;\n\n// GoodStaged is a valid staged test message.\nmessage GoodStaged {\n  // Valid staged snake_case field.\n  string good_field = 1;\n}\n' >"$fast/api/a/v1/good_staged.proto"
-  git -C "$fast" add api/a/v1/good_staged.proto
+  printf 'syntax = "proto3";\n\npackage wrong;\n\nmessage UntrackedBad {\n  string BadField = 1;\n}\n' >"$fast/proto/a/v1/untracked_bad.proto"
+  printf 'syntax = "proto3";\n\npackage a.v1;\n\n// GoodStaged is a valid staged test message.\nmessage GoodStaged {\n  // Valid staged snake_case field.\n  string good_field = 1;\n}\n' >"$fast/proto/a/v1/good_staged.proto"
+  git -C "$fast" add proto/a/v1/good_staged.proto
   commit "$fast" -q -m 'fast proto lint ignores untracked'
   accepted "fast pre-commit ignores untracked invalid proto beside valid staged schema"
-  rm -f "$fast/api/a/v1/untracked_bad.proto"
+  rm -f "$fast/proto/a/v1/untracked_bad.proto"
 
   printf 'export const a = {b:1}\n' >"$fast/web/bad.ts"
   git -C "$fast" add web/bad.ts

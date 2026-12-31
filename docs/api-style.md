@@ -5,6 +5,23 @@ enforced rules. This ledger records the Google AIP rules a reviewer applies by h
 review signal. There are no lint exceptions: exclusions by comment or configuration are not
 honored.
 
+## Schema layout and package version naming
+
+- **Single product root**: All product `.proto` files live under top-level `proto/`, configured by
+  root [buf.yaml](../buf.yaml) (`modules: [{ path: proto }]`) and enforced by the `proto-layout`
+  check.
+- **Internal quality schema**: `quality/proto/registry.proto` stays beside the standalone
+  `@bff_template_quality` module because it defines internal check-runner configuration rather than
+  a product API; `proto-layout` exempts only `quality/proto/registry.proto` and `testdata/`
+  fixtures.
+- **Version naming**: Directory paths must match the protobuf package and version
+  (`proto/<prefix>/<package>/<version>/<name>.proto`). Buf `STANDARD` (`PACKAGE_VERSION_SUFFIX` and
+  `PACKAGE_DIRECTORY_MATCH`) accepts stable versions (`v1`, `v2`, ...) and standard prerelease
+  versions (`v1alpha1`, `v1beta1`, `v1alpha`, `v1beta`, `v1test1`), and rejects unversioned packages
+  or non-standard suffixes.
+- **Existing adopters**: Repositories created before the `api/` to `proto/` consolidation do not
+  migrate automatically; see the migration note in [proto/README.md](../proto/README.md).
+
 | Rule | Decision | `CreateNote` | `GetNote` |
 | --- | --- | --- | --- |
 | AIP-122 resource names | Applied: `notes/{note_id}`. The `note_id` is server-assigned. | response | request |

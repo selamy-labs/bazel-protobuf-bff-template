@@ -443,13 +443,13 @@ case "$mode" in
     done
     ;;
   lint-proto)
-    [[ -d "$root/api" ]] || exit 0
+    [[ -d "$root/proto" ]] || exit 0
     scratch="$(mktemp -d)"
     trap 'rm -rf "${scratch:?}"' EXIT
-    git -C "$root" ls-files -z -- 'api/*.proto' ':(exclude)api/testdata/**' ':(exclude)api/**/testdata/**' >"$scratch/raw.nul"
+    git -C "$root" ls-files -z -- 'proto/*.proto' ':(exclude)proto/testdata/**' ':(exclude)proto/**/testdata/**' >"$scratch/raw.nul"
     while IFS= read -r -d '' path; do
-      rel="${path#api/}"
-      if [[ -f "$root/api/$rel" ]]; then printf '%s\0' "$rel"; fi
+      rel="${path#proto/}"
+      if [[ -f "$root/proto/$rel" ]]; then printf '%s\0' "$rel"; fi
     done <"$scratch/raw.nul" >"$scratch/protos.nul"
     [[ -s "$scratch/protos.nul" ]] || exit 0
     resolve_bazel_info
@@ -457,7 +457,7 @@ case "$mode" in
     validate_proto="$(ensure_tool validate_proto validate.proto @protovalidate_proto//file)"
     buf_yaml="$(ensure_tool buf_yaml buf.yaml @bff_template_quality//proto:buf.yaml)"
     mkdir -p "$scratch/new/buf/validate" "$scratch/home"
-    (cd "$root/api" && tar -cf - --null -T "$scratch/protos.nul") | tar -xf - -C "$scratch/new"
+    (cd "$root/proto" && tar -cf - --null -T "$scratch/protos.nul") | tar -xf - -C "$scratch/new"
     cp "$validate_proto" "$scratch/new/buf/validate/validate.proto"
     cp "$buf_yaml" "$scratch/new/buf.yaml"
     chmod -R u+w "$scratch/new"
@@ -500,6 +500,7 @@ YAML
     fi
     tools/policy/workspace_policy.sh "$tmp"
     tools/policy/config_policy.sh "$tmp"
+    tools/policy/proto_layout_policy.sh "$tmp"
     tools/policy/bazelrc_policy.sh .bazelrc tools/policy/bazelrc.allow
     ;;
   *)

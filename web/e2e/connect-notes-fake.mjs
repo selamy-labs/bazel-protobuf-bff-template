@@ -13,14 +13,14 @@ import {
   FieldPathSchema,
   ViolationSchema,
   ViolationsSchema,
-} from "../../api/buf/validate/validate_pb.js";
+} from "../../proto/buf/validate/validate_pb.js";
 import {
   CreateNoteRequestSchema,
   CreateNoteResponseSchema,
   GetNoteRequestSchema,
   GetNoteResponseSchema,
   NoteSchema,
-} from "../../api/template/notes/v1/notes_pb.js";
+} from "../../proto/template/notes/v1/notes_pb.js";
 
 const CREATE_PATH = "/template.notes.v1.NoteService/CreateNote";
 const GET_PATH = "/template.notes.v1.NoteService/GetNote";

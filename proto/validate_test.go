@@ -1,4 +1,4 @@
-package api_test
+package proto_test
 
 import (
 	"errors"

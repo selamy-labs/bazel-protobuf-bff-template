@@ -15,7 +15,7 @@ import { describe, shouldRetainCreateKey, toFailure, type Failure } from "../cli
 import { SessionExpiredError, type SessionEnd } from "./signin/SignIn.js";
 import { CreateKey, latest, Requests } from "../client/lifecycle.js";
 import type { NotesClient } from "../client/transport.js";
-import type { Note } from "../../api/template/notes/v1/notes_pb.js";
+import type { Note } from "../../proto/template/notes/v1/notes_pb.js";
 
 /** What the page is doing, or last did. Each state renders differently, and none is implied. */
 type View =

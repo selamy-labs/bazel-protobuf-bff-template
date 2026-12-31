@@ -10,7 +10,7 @@ import {
   FieldPathSchema,
   ViolationSchema,
   ViolationsSchema,
-} from "../../api/buf/validate/validate_pb.js";
+} from "../../proto/buf/validate/validate_pb.js";
 import { describe, shouldRetainCreateKey, toFailure } from "./errors.js";
 
 function invalid(path: string[], message: string): ConnectError {

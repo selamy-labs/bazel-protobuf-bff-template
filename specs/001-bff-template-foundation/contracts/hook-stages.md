@@ -39,7 +39,7 @@ user-facing behavior and limits are in [docs/quality/hooks.md](../../../docs/qua
    contain spaces or newlines.
 5. **Escalation happens at pre-push only.** A change to a policy input, which the registry's
    `escalate` list names, escalates pre-push to `full`. These are the files that shape a verdict:
-   the quality module, build and tool configuration, locks, scan configuration, `api/BASELINE`, the
+   the quality module, build and tool configuration, locks, scan configuration, `proto/BASELINE`, the
    verifier and its scripts, and frontend lint, build and browser-test configuration. Ordinary code
    and documents do not escalate, and pre-commit never does. A receipt's `policy_digest` covers
    exactly the same paths. Judging whether a policy change is authorized is upstream #26.

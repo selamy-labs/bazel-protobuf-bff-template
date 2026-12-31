@@ -21,29 +21,29 @@ failures=0
 fail() { echo "FAIL $1" >&2; failures=$((failures + 1)); }
 
 repo="$work/repo"
-target="$repo/api/template/notes/v1/notes.proto"
+target="$repo/proto/template/notes/v1/notes.proto"
 mkdir -p "$(dirname "$target")"
 cp "$schema" "$target"
 chmod u+w "$target"
 git -C "$repo" init -q -b main
 git -C "$repo" config user.name test
 git -C "$repo" config user.email test@example.com
-printf 'bootstrap\n' >"$repo/api/BASELINE"
+printf 'bootstrap\n' >"$repo/proto/BASELINE"
 git -C "$repo" add -A
 git -C "$repo" commit -q -m schema
 cd "$repo"
-bootstrap_output="$("$native" proto-breaking api api/BASELINE 2>&1)" ||
+bootstrap_output="$("$native" proto-breaking proto proto/BASELINE api 2>&1)" ||
   fail "the bootstrap commit did not pass: $bootstrap_output"
 grep -q 'compared nothing' <<<"$bootstrap_output" || fail "bootstrap did not say it compared nothing"
 
-git rev-parse HEAD >api/BASELINE
+git rev-parse HEAD >proto/BASELINE
 git add -A
 git commit -q -m "declare the baseline"
 original="$work/original.proto"
 cp "$target" "$original"
 
 for check in format-proto lint-proto proto-breaking; do
-  "$native" "$check" api api/BASELINE >"$work/out" 2>&1 || {
+  "$native" "$check" proto proto/BASELINE api >"$work/out" 2>&1 || {
     cat "$work/out" >&2
     fail "control: $check rejected the unmutated schema"
   }
@@ -57,7 +57,7 @@ while IFS=$'\t' read -r check name expression expected; do
     continue
   fi
   rc=0
-  "$native" "$check" api api/BASELINE >"$work/out" 2>&1 || rc=$?
+  "$native" "$check" proto proto/BASELINE api >"$work/out" 2>&1 || rc=$?
   if [[ "$expected" == - ]]; then
     [[ $rc -eq 0 ]] || { cat "$work/out" >&2; fail "$name: a compatible change was rejected"; }
   elif [[ $rc -eq 0 ]]; then
@@ -73,7 +73,7 @@ done <"$probes"
 # probe expects, and never as a compatibility rule.
 sed -e 's/string body = 3/string body = /' "$original" >"$target"
 rc=0
-"$native" proto-breaking api api/BASELINE >"$work/out" 2>&1 || rc=$?
+"$native" proto-breaking proto proto/BASELINE api >"$work/out" 2>&1 || rc=$?
 if [[ $rc -eq 0 ]]; then fail "a schema that does not compile passed"; fi
 grep -qF '"type":"COMPILE"' "$work/out" || fail "a compile failure was not reported as COMPILE"
 if grep -qE '"type":"(FIELD|RPC)_' "$work/out"; then fail "a compile failure was reported as a rule"; fi
@@ -81,37 +81,37 @@ cp "$original" "$target"
 
 # A buf configuration beside the schema must not excuse anything.
 sed -e 's/service NoteService/service Notes/' "$original" >"$target"
-printf 'version: v2\nlint:\n  except: [SERVICE_SUFFIX]\n' >api/buf.yaml
+printf 'version: v2\nlint:\n  except: [SERVICE_SUFFIX]\n' >proto/buf.yaml
 rc=0
-"$native" lint-proto api >"$work/out" 2>&1 || rc=$?
+"$native" lint-proto proto >"$work/out" 2>&1 || rc=$?
 if [[ $rc -eq 0 ]] || ! grep -qF '"type":"SERVICE_SUFFIX"' "$work/out"; then fail "a local buf.yaml weakened lint"; fi
-rm api/buf.yaml
+rm proto/buf.yaml
 
 # Nor must a comment. The directive is split so that the suppression ban does not match this file.
 directive="buf:lint:"'ignore SERVICE_SUFFIX'
 sed -e "s/^service NoteService/\/\/ $directive\nservice Notes/" "$original" >"$target"
 rc=0
-"$native" lint-proto api >"$work/out" 2>&1 || rc=$?
+"$native" lint-proto proto >"$work/out" 2>&1 || rc=$?
 if [[ $rc -eq 0 ]] || ! grep -qF '"type":"SERVICE_SUFFIX"' "$work/out"; then fail "a comment excused lint"; fi
 cp "$original" "$target"
 
 # The breaking check fails closed, and a moved marker is not silently accepted.
 expect_closed() { # <name> <marker text> <expected message>
-  printf '%s\n' "$2" >api/BASELINE
+  printf '%s\n' "$2" >proto/BASELINE
   rc=0
-  "$native" proto-breaking api api/BASELINE >"$work/out" 2>&1 || rc=$?
+  "$native" proto-breaking proto proto/BASELINE api >"$work/out" 2>&1 || rc=$?
   if [[ $rc -ne 4 ]] || ! grep -qF -- "$3" "$work/out"; then
     cat "$work/out" >&2
     fail "$1: rc=$rc"
   fi
 }
-good="$(<api/BASELINE)"
+good="$(<proto/BASELINE)"
 expect_closed "branch name" main "must hold a full"
 expect_closed "missing commit" "$(printf 'a%.0s' {1..40})" "not in this clone"
 expect_closed "bootstrap with history" bootstrap "bootstrap marker is refused"
-printf '%s\n' "$good" >api/BASELINE
+printf '%s\n' "$good" >proto/BASELINE
 
-# Repo-wide file-list mode covers both api/template/notes/v1/notes.proto and quality/proto/registry.proto,
+# Repo-wide file-list mode covers both proto/template/notes/v1/notes.proto and quality/proto/registry.proto,
 # enforces COMMENTS alongside STANDARD, and compares every non-fixture .proto against a base commit.
 reg_target="$repo/quality/proto/registry.proto"
 mkdir -p "$(dirname "$reg_target")" "$repo/quality/checks/suppression/testdata"
@@ -126,7 +126,7 @@ git commit -q -m "add registry schema and suppression fixture"
 base_sha="$(git rev-parse HEAD)"
 
 proto_list="$work/protos.list"
-printf '%s\0%s\0' "api/template/notes/v1/notes.proto" "quality/proto/registry.proto" >"$proto_list"
+printf '%s\0%s\0' "proto/template/notes/v1/notes.proto" "quality/proto/registry.proto" >"$proto_list"
 reg_original="$work/registry.original.proto"
 cp "$reg_target" "$reg_original"
 
@@ -256,7 +256,7 @@ done
 # A non-fixture schema under testdata/ is compared against base by proto-breaking-base.
 extra_list="$work/extra.list"
 printf '%s\0%s\0%s\0%s\0%s\0' \
-  "api/template/notes/v1/notes.proto" \
+  "proto/template/notes/v1/notes.proto" \
   "quality/proto/registry.proto" \
   "extra/v1/common.proto" \
   "extra/v1/service.proto" \
@@ -275,40 +275,40 @@ fi
 git checkout -- extra/testdata/v1/sample.proto
 
 # Schema module path collisions fail closed rather than silently overwriting a contract.
-# 1. API schema vs repo-root schema mapping to template/notes/v1/notes.proto (untracked in list + snapshot).
+# 1. Product proto/ schema vs repo-root schema mapping to template/notes/v1/notes.proto (untracked in list + snapshot).
 mkdir -p "$repo/template/notes/v1"
 cat >"$repo/template/notes/v1/notes.proto" <<'EOF'
 syntax = "proto3";
 
 package template.notes.v1;
 
-// ShadowNote intentionally collides with api/template/notes/v1/notes.proto.
+// ShadowNote intentionally collides with proto/template/notes/v1/notes.proto.
 message ShadowNote {
   // Unformatted/invalid camelCase field that must never be silently ignored.
   string badField = 1;
 }
 EOF
 collision_list="$work/collision.list"
-printf '%s\0%s\0' "api/template/notes/v1/notes.proto" "template/notes/v1/notes.proto" >"$collision_list"
+printf '%s\0%s\0' "proto/template/notes/v1/notes.proto" "template/notes/v1/notes.proto" >"$collision_list"
 for check in format-proto lint-proto; do
   rc=0
   "$native" "$check" "$collision_list" >"$work/out" 2>&1 || rc=$?
   if [[ $rc -eq 0 ]] || ! grep -qF "schema module path collision on 'template/notes/v1/notes.proto'" "$work/out"; then
     cat "$work/out" >&2
-    fail "$check did not fail closed on api/ vs root schema path collision: rc=$rc"
+    fail "$check did not fail closed on proto/ vs root schema path collision: rc=$rc"
   fi
 done
 rc=0
 "$native" proto-breaking-base "$base_with_extra" "$collision_list" >"$work/out" 2>&1 || rc=$?
 if [[ $rc -eq 0 ]] || ! grep -qF "schema module path collision on 'template/notes/v1/notes.proto'" "$work/out"; then
   cat "$work/out" >&2
-  fail "proto-breaking-base did not fail closed on api/ vs root schema path collision: rc=$rc"
+  fail "proto-breaking-base did not fail closed on proto/ vs root schema path collision: rc=$rc"
 fi
 
 # Non-git pre-commit snapshot with colliding schemas also fails closed.
 snap_collide="$work/snap_collide"
-mkdir -p "$snap_collide/api/template/notes/v1" "$snap_collide/template/notes/v1"
-cp "$repo/api/template/notes/v1/notes.proto" "$snap_collide/api/template/notes/v1/notes.proto"
+mkdir -p "$snap_collide/proto/template/notes/v1" "$snap_collide/template/notes/v1"
+cp "$repo/proto/template/notes/v1/notes.proto" "$snap_collide/proto/template/notes/v1/notes.proto"
 cp "$repo/template/notes/v1/notes.proto" "$snap_collide/template/notes/v1/notes.proto"
 rc=0
 (cd "$snap_collide" && "$native" lint-proto "$collision_list") >"$work/out" 2>&1 || rc=$?
@@ -318,24 +318,24 @@ if [[ $rc -eq 0 ]] || ! grep -qF "schema module path collision on 'template/note
 fi
 rm -rf "$repo/template"
 
-# 2. quality/proto/registry.proto vs api/template/quality/v1/registry.proto collision fails closed
+# 2. quality/proto/registry.proto vs proto/template/quality/v1/registry.proto collision fails closed
 # in both current assembly and base commit assembly.
-mkdir -p "$repo/api/template/quality/v1"
-cp "$reg_original" "$repo/api/template/quality/v1/registry.proto"
+mkdir -p "$repo/proto/template/quality/v1"
+cp "$reg_original" "$repo/proto/template/quality/v1/registry.proto"
 reg_collision_list="$work/reg_collision.list"
-printf '%s\0%s\0' "quality/proto/registry.proto" "api/template/quality/v1/registry.proto" >"$reg_collision_list"
+printf '%s\0%s\0' "quality/proto/registry.proto" "proto/template/quality/v1/registry.proto" >"$reg_collision_list"
 for check in format-proto lint-proto; do
   rc=0
   "$native" "$check" "$reg_collision_list" >"$work/out" 2>&1 || rc=$?
   if [[ $rc -eq 0 ]] || ! grep -qF "schema module path collision on 'template/quality/v1/registry.proto'" "$work/out"; then
     cat "$work/out" >&2
-    fail "$check did not fail closed on registry.proto vs api/ collision: rc=$rc"
+    fail "$check did not fail closed on registry.proto vs proto/ collision: rc=$rc"
   fi
 done
-git add api/template/quality/v1/registry.proto
+git add proto/template/quality/v1/registry.proto
 git commit -q -m "commit colliding registry schema"
 base_with_collision="$(git rev-parse HEAD)"
-git rm -q api/template/quality/v1/registry.proto
+git rm -q proto/template/quality/v1/registry.proto
 git commit -q -m "remove colliding registry schema"
 rc=0
 "$native" proto-breaking-base "$base_with_collision" "$proto_list" >"$work/out" 2>&1 || rc=$?
@@ -345,17 +345,17 @@ if [[ $rc -eq 0 ]] || ! grep -qF "schema module path collision on 'template/qual
 fi
 
 # 3. Schema path colliding with reserved buf/ namespace fails closed.
-mkdir -p "$repo/api/buf/validate"
-printf 'syntax = "proto3";\npackage buf.validate;\n' >"$repo/api/buf/validate/validate.proto"
+mkdir -p "$repo/proto/buf/validate"
+printf 'syntax = "proto3";\npackage buf.validate;\n' >"$repo/proto/buf/validate/validate.proto"
 buf_collision_list="$work/buf_collision.list"
-printf '%s\0' "api/buf/validate/validate.proto" >"$buf_collision_list"
+printf '%s\0' "proto/buf/validate/validate.proto" >"$buf_collision_list"
 rc=0
 "$native" lint-proto "$buf_collision_list" >"$work/out" 2>&1 || rc=$?
 if [[ $rc -eq 0 ]] || ! grep -qF "collides with reserved module path 'buf/validate/validate.proto'" "$work/out"; then
   cat "$work/out" >&2
   fail "lint-proto did not fail closed on reserved buf/ module path collision: rc=$rc"
 fi
-rm -rf "$repo/api/buf"
+rm -rf "$repo/proto/buf"
 
 # proto-breaking-base fails closed on a missing commit.
 rc=0

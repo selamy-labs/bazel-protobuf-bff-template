@@ -50,4 +50,4 @@ No tool here can judge these, so a reviewer must:
 - Whether a test exercises behavior instead of the implementation.
 - Whether a statement in a document is still true at the revision it names.
 - Whether a new third-party item is recorded in `docs/provenance.md`.
-- Moving `api/BASELINE`, which a proposal can move to a later ancestor until M6 and upstream detect it.
+- Moving `proto/BASELINE`, which a proposal can move to a later ancestor until M6 and upstream detect it.
