@@ -31,7 +31,9 @@ action_input_injection	(.jobs["build-test"].steps[] | select(.uses // "" | test(
 trigger_narrowed	.on = {"workflow_dispatch": null}	on triggers
 concurrency_cancels	.concurrency["cancel-in-progress"] = true	concurrency
 concurrency_cancel_disabled	.concurrency["cancel-in-progress"] = false	concurrency
+concurrency_cancel_without_attempt	.concurrency["cancel-in-progress"] = "${{ github.event_name == 'pull_request' }}"	concurrency
 concurrency_group_pr_sha_only	.concurrency.group = "${{ github.workflow }}-${{ github.event_name }}-${{ github.sha }}"	concurrency
+concurrency_group_pr_without_attempt	.concurrency.group = "${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}"	concurrency
 concurrency_group_shared_ref	.concurrency.group = "${{ github.workflow }}-${{ github.ref }}"	concurrency
 runner_changed	.jobs["build-test"]["runs-on"] = "self-hosted"	runs-on
 hosted_runner_used	.jobs["build-test"]["runs-on"] = "ubuntu-24.04"	runs-on
