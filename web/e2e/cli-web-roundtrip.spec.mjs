@@ -3,8 +3,9 @@
 // and web->CLI create/read-by-ID, persistence across full stack restart, typed cross-subject
 // refusal in both clients, and failed-start cleanup safety.
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readdirSync } from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -18,7 +19,17 @@ const required = (name) => {
   return value;
 };
 
-const randomPort = (basePort) => basePort + Math.floor(Math.random() * 10000);
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = typeof address === "object" && address !== null ? address.port : 0;
+      server.close((err) => (err ? reject(err) : resolve(port)));
+    });
+  });
+}
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function reachable(url) {
@@ -172,7 +183,9 @@ async function waitForStackReady(child, origin, bff, readOutput, getSpawnError, 
   while (Date.now() < deadline) {
     const spawnErr = getSpawnError();
     if (spawnErr) {
-      throw new Error(`launcher failed to spawn: ${spawnErr.message}`, { cause: spawnErr });
+      throw new Error(`launcher failed to spawn: ${spawnErr.message}`, {
+        cause: spawnErr,
+      });
     }
     if (child.exitCode !== null || child.signalCode !== null) {
       throw new Error(
@@ -286,7 +299,12 @@ function runCli(args, bffOrigin) {
 const test = base.extend({
   stackEnv: [
     async ({}, use) => {
-      const ports = { bff: randomPort(21000), web: randomPort(31000) };
+      const bff = await freePort();
+      let web = await freePort();
+      while (web === bff) {
+        web = await freePort();
+      }
+      const ports = { bff, web };
       const dataDir = path.join(
         mkdtempSync(path.join(process.env.TEST_TMPDIR ?? tmpdir(), "cli-web-")),
         "notes",
@@ -427,7 +445,11 @@ test("failed stack start cleans up its process group and stop is safe after exit
       command: process.execPath,
       args: ["-e", spawnResistantGrandchild],
       readyTimeoutMs: 2000,
-      stopOptions: { termTimeoutMs: 150, killTimeoutMs: 2000, portTimeoutMs: 1000 },
+      stopOptions: {
+        termTimeoutMs: 150,
+        killTimeoutMs: 2000,
+        portTimeoutMs: 1000,
+      },
       onAcquire: (handle) => {
         exitedHandle = handle;
       },
@@ -593,4 +615,248 @@ test("post-retirement port poll is observational and teardown handles spawn or s
     await earlyAbortProbe.stopChild();
   }
   expect(groupAlive(earlyAbortProbe.child.pid)).toBe(false);
+});
+
+test("web retains request_id across lost reply and reload until completed, signed out, or refused", async ({
+  page,
+  stackEnv,
+}) => {
+  await stackEnv.launch();
+  const stackUrl = `http://127.0.0.1:${stackEnv.ports.web}`;
+  await page.goto(stackUrl);
+  await signIn(page, "ana");
+
+  const seenRequestIds = [];
+  let persistedName = "";
+  let mode = "abort-first";
+  await page.route("**/template.notes.v1.NoteService/CreateNote", async (route) => {
+    const payload = route.request().postDataJSON();
+    seenRequestIds.push(payload?.requestId ?? "");
+    if (mode === "abort-first") {
+      mode = "continue";
+      const response = await route.fetch();
+      expect(response.status()).toBe(200);
+      persistedName = (await response.json()).note.name;
+      await route.abort("failed");
+      return;
+    }
+    if (mode === "refuse-next") {
+      mode = "continue";
+      await route.fulfill({
+        status: 409,
+        contentType: "application/json",
+        body: JSON.stringify({ code: "already_exists", message: "conflict" }),
+      });
+      return;
+    }
+    await route.continue();
+  });
+
+  // 1. First create reaches BFF and stores the note, but the reply is lost before reaching the browser.
+  await page.getByLabel("Title").fill("Lost reply note");
+  await page.getByLabel("Body").fill("stored once");
+  await page.getByRole("button", { name: "Create note" }).click();
+  await expect(page.getByTestId("failure")).toHaveText("The service is unavailable. Try again.");
+  await expect(page.getByTestId("note")).toHaveCount(0);
+
+  const storedAfterFailure = await page.evaluate(() =>
+    sessionStorage.getItem("notes.create.pending"),
+  );
+  expect(storedAfterFailure).not.toBeNull();
+  expect(storedAfterFailure).not.toContain("Lost reply note");
+  expect(storedAfterFailure).not.toContain("stored once");
+
+  // 2. After a tab reload, submitting the same text reuses request_id and recovers the stored note.
+  await page.reload();
+  await page.getByLabel("Title").fill("Lost reply note");
+  await page.getByLabel("Body").fill("stored once");
+  await page.getByRole("button", { name: "Create note" }).click();
+  await expect(page.getByRole("heading", { name: "Lost reply note" })).toBeVisible();
+  await expect(page.getByTestId("note-name")).toHaveText(persistedName);
+  expect(seenRequestIds[0]).toMatch(/^[a-f0-9]{32}$/);
+  expect(seenRequestIds[1]).toBe(seenRequestIds[0]);
+  expect(await page.evaluate(() => sessionStorage.getItem("notes.create.pending"))).toBeNull();
+  await expect(page.getByLabel("Title")).toHaveValue("");
+  await expect(page.getByLabel("Body")).toHaveValue("");
+
+  const ownerDir = path.join(stackEnv.dataDir, Buffer.from("ana").toString("hex"));
+  expect(readdirSync(ownerDir).filter((name) => name.endsWith(".json"))).toHaveLength(1);
+
+  // 3. Clearing session clears any pending key and form draft so re-signing-in starts fresh.
+  mode = "abort-first";
+  await page.getByLabel("Title").fill("Signout clears draft");
+  await page.getByLabel("Body").fill("pending body");
+  await page.getByRole("button", { name: "Create note" }).click();
+  await expect(page.getByTestId("failure")).toHaveText("The service is unavailable. Try again.");
+  expect(await page.evaluate(() => sessionStorage.getItem("notes.create.pending"))).not.toBeNull();
+
+  await signIn(page, "");
+  expect(await page.evaluate(() => sessionStorage.getItem("notes.create.pending"))).toBeNull();
+  await expect(page.getByLabel("Title")).toHaveValue("");
+  await expect(page.getByLabel("Body")).toHaveValue("");
+
+  await signIn(page, "ana");
+  await page.getByLabel("Title").fill("Signout clears draft");
+  await page.getByLabel("Body").fill("pending body");
+  await page.getByRole("button", { name: "Create note" }).click();
+  await expect(page.getByRole("heading", { name: "Signout clears draft" })).toBeVisible();
+  expect(seenRequestIds[3]).toMatch(/^[a-f0-9]{32}$/);
+  expect(seenRequestIds[3]).not.toBe(seenRequestIds[2]);
+  expect(readdirSync(ownerDir).filter((name) => name.endsWith(".json"))).toHaveLength(3);
+
+  // 4. A clear server refusal (already_exists) discards the refused key so retrying allocates a new one.
+  mode = "refuse-next";
+  await page.getByLabel("Title").fill("After refusal");
+  await page.getByLabel("Body").fill("fresh retry key");
+  await page.getByRole("button", { name: "Create note" }).click();
+  await expect(page.getByTestId("failure")).toHaveText("Something went wrong.");
+  expect(await page.evaluate(() => sessionStorage.getItem("notes.create.pending"))).toBeNull();
+
+  await page.getByRole("button", { name: "Create note" }).click();
+  await expect(page.getByRole("heading", { name: "After refusal" })).toBeVisible();
+  expect(seenRequestIds[5]).toMatch(/^[a-f0-9]{32}$/);
+  expect(seenRequestIds[5]).not.toBe(seenRequestIds[4]);
+  expect(readdirSync(ownerDir).filter((name) => name.endsWith(".json"))).toHaveLength(4);
+});
+
+test("web fast double-click on create sends one request and stores one note", async ({
+  page,
+  stackEnv,
+}) => {
+  await stackEnv.launch();
+  const stackUrl = `http://127.0.0.1:${stackEnv.ports.web}`;
+  await page.goto(stackUrl);
+  await signIn(page, "ana-dbl");
+
+  let creates = 0;
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().endsWith("/CreateNote")) {
+      creates += 1;
+    }
+  });
+
+  await page.getByLabel("Title").fill("Double clicked once");
+  await page.getByLabel("Body").fill("single note");
+  await page.getByRole("button", { name: "Create note" }).dblclick();
+  await expect(page.getByRole("heading", { name: "Double clicked once" })).toBeVisible();
+  expect(creates).toBe(1);
+
+  const ownerDir = path.join(stackEnv.dataDir, Buffer.from("ana-dbl").toString("hex"));
+  expect(readdirSync(ownerDir).filter((name) => name.endsWith(".json"))).toHaveLength(1);
+});
+
+test("session change invalidates suspended digest and cancels in-flight create RPC", async ({
+  page,
+  stackEnv,
+}) => {
+  await page.addInitScript(() => {
+    const subtle = window.crypto?.subtle;
+    if (!subtle) {
+      return;
+    }
+    const origDigest = subtle.digest.bind(subtle);
+    window.__holdNextDigest = false;
+    window.__digestHeld = false;
+    window.__releaseHeldDigest = null;
+    subtle.digest = async (algorithm, data) => {
+      if (window.__holdNextDigest) {
+        window.__holdNextDigest = false;
+        window.__digestHeld = true;
+        await new Promise((resolve) => {
+          window.__releaseHeldDigest = () => {
+            window.__digestHeld = false;
+            resolve();
+          };
+        });
+      }
+      return origDigest(algorithm, data);
+    };
+  });
+
+  await stackEnv.launch();
+  const stackUrl = `http://127.0.0.1:${stackEnv.ports.web}`;
+  await page.goto(stackUrl);
+  await signIn(page, "ana-race");
+
+  let createRequests = 0;
+  let releaseRpc = null;
+  let rpcReached = false;
+  await page.route("**/template.notes.v1.NoteService/CreateNote", async (route) => {
+    createRequests += 1;
+    rpcReached = true;
+    await new Promise((resolve) => {
+      releaseRpc = resolve;
+    });
+    try {
+      await route.continue();
+    } catch {
+      // Aborted by client cancellation on session change.
+    }
+  });
+
+  // 1. Switch identity while SHA-256 digest for key allocation is suspended: no RPC is sent.
+  await page.evaluate(() => {
+    window.__holdNextDigest = true;
+  });
+  await page.getByLabel("Title").fill("Held digest note");
+  await page.getByLabel("Body").fill("must not send after switch");
+  await page.getByRole("button", { name: "Create note" }).click();
+  await page.waitForFunction(() => window.__digestHeld === true);
+
+  await signIn(page, "bob-race");
+  await page.evaluate(() => window.__releaseHeldDigest?.());
+  await page.waitForTimeout(100);
+
+  expect(createRequests).toBe(0);
+  expect(await page.evaluate(() => sessionStorage.getItem("notes.create.pending"))).toBeNull();
+  await expect(page.getByLabel("Title")).toHaveValue("");
+  await expect(page.getByLabel("Body")).toHaveValue("");
+  await expect(page.getByTestId("note")).toHaveCount(0);
+
+  // 2. Sign out while CreateNote RPC is in flight: response is ignored and form stays clear.
+  await page.getByLabel("Title").fill("Inflight cancelled");
+  await page.getByLabel("Body").fill("signout mid-rpc");
+  await page.getByRole("button", { name: "Create note" }).click();
+  await expect.poll(() => rpcReached).toBe(true);
+
+  await signIn(page, "");
+  releaseRpc?.();
+  await page.waitForTimeout(100);
+
+  expect(await page.evaluate(() => sessionStorage.getItem("notes.create.pending"))).toBeNull();
+  await expect(page.getByTestId("note")).toHaveCount(0);
+  await expect(page.getByTestId("failure")).toHaveCount(0);
+  await expect(page.getByLabel("Title")).toHaveValue("");
+  await expect(page.getByLabel("Body")).toHaveValue("");
+});
+
+test("delayed create response preserves intervening draft edits", async ({ page, stackEnv }) => {
+  await stackEnv.launch();
+  const stackUrl = `http://127.0.0.1:${stackEnv.ports.web}`;
+  await page.goto(stackUrl);
+  await signIn(page, "ana-draft");
+
+  let releaseRpc = null;
+  let rpcReached = false;
+  await page.route("**/template.notes.v1.NoteService/CreateNote", async (route) => {
+    const response = await route.fetch();
+    rpcReached = true;
+    await new Promise((resolve) => {
+      releaseRpc = resolve;
+    });
+    await route.fulfill({ response });
+  });
+
+  await page.getByLabel("Title").fill("Delayed reply");
+  await page.getByLabel("Body").fill("first submission");
+  await page.getByRole("button", { name: "Create note" }).click();
+  await expect.poll(() => rpcReached).toBe(true);
+
+  await page.getByLabel("Title").fill("Next draft title");
+  await page.getByLabel("Body").fill("Next draft body");
+  releaseRpc?.();
+
+  await expect(page.getByRole("heading", { name: "Delayed reply" })).toBeVisible();
+  await expect(page.getByLabel("Title")).toHaveValue("Next draft title");
+  await expect(page.getByLabel("Body")).toHaveValue("Next draft body");
 });

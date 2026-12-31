@@ -1,11 +1,19 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactElement } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactElement,
+} from "react";
 
 /** The inputs in page order, by the validation path each shows. */
 const inputPaths = ["note.title", "note.body", "name"] as const;
 type InputPath = (typeof inputPaths)[number];
 
-import { describe, toFailure, type Failure } from "../client/errors.js";
-import { latest, Requests } from "../client/lifecycle.js";
+import { describe, shouldRetainCreateKey, toFailure, type Failure } from "../client/errors.js";
+import { SessionExpiredError, type SessionEnd } from "./signin/SignIn.js";
+import { CreateKey, latest, Requests } from "../client/lifecycle.js";
 import type { NotesClient } from "../client/transport.js";
 import type { Note } from "../../api/template/notes/v1/notes_pb.js";
 
@@ -15,6 +23,7 @@ type View =
   | { state: "loading"; operation: "create" | "open" }
   | { state: "note"; note: Note }
   | { state: "empty" }
+  | { state: "session_ended_saving" }
   | { state: "failure"; failure: Failure };
 
 function fieldError(view: View, path: string): string | undefined {
@@ -48,6 +57,12 @@ function Outcome({ view }: { view: View }): ReactElement | null {
           The server returned no note.
         </p>
       );
+    case "session_ended_saving":
+      return (
+        <p role="alert" data-testid="failure">
+          Your session ended before the answer arrived. The note may have been saved.
+        </p>
+      );
     case "failure": {
       const text = describe(view.failure);
       return text === "" ? null : (
@@ -67,19 +82,79 @@ function FieldMessage({ id, text }: { id: string; text: string | undefined }): R
   );
 }
 
-export function App({ client }: { client: NotesClient }): ReactElement {
+type RunOutcome = "succeeded" | "superseded" | "empty" | { kind: "failed"; reason: unknown };
+
+export function App({
+  client,
+  sessionScope = null,
+  sessionEnd = "none",
+}: {
+  client: NotesClient;
+  sessionScope?: string | null;
+  sessionEnd?: SessionEnd;
+}): ReactElement {
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [name, setName] = useState("");
   const [view, setView] = useState<View>({ state: "idle" });
   // One request at a time. Unmounting cancels the one in flight, and nothing is set afterwards.
   const requests = useRef(new Requests());
-  useEffect(() => {
-    const owned = requests.current;
-    return () => owned.dispose();
-  }, []);
   // A mutation is never duplicated: the guard is a ref, so a second submit in the same tick sees it.
   const mutating = useRef(false);
+  const createInFlight = useRef(false);
+  const createKey = useRef(new CreateKey());
+  const previousScope = useRef(sessionScope);
+  const scopeEpoch = useRef(0);
+  useEffect(() => {
+    const owned = requests.current;
+    const keys = createKey.current;
+    return () => {
+      scopeEpoch.current += 1;
+      owned.dispose();
+      keys.invalidate();
+    };
+  }, []);
+  function resetSession(
+    nextScope: string | null,
+    nextView: View = { state: "idle" },
+    preserveCreateKey = false,
+  ): void {
+    previousScope.current = nextScope;
+    scopeEpoch.current += 1;
+    requests.current.cancel();
+    mutating.current = false;
+    createInFlight.current = false;
+    if (preserveCreateKey) {
+      createKey.current.invalidate();
+    } else {
+      createKey.current.clear();
+    }
+    setTitle("");
+    setBody("");
+    setName("");
+    setView(nextView);
+  }
+  useLayoutEffect(() => {
+    const prior = previousScope.current;
+    if (prior === sessionScope) {
+      return;
+    }
+    if (prior === null && sessionScope !== null) {
+      // Completing sign-in: keep any scope-fingerprinted pending key so the same user can retry.
+      resetSession(sessionScope, { state: "idle" }, true);
+      return;
+    }
+    if (sessionScope === null && sessionEnd === "expired" && createInFlight.current) {
+      resetSession(null, { state: "session_ended_saving" }, true);
+      return;
+    }
+    resetSession(
+      sessionScope,
+      sessionEnd === "expired-on-call"
+        ? { state: "failure", failure: { kind: "unauthenticated" } }
+        : { state: "idle" },
+    );
+  }, [sessionScope, sessionEnd]);
 
   // After a validation failure, focus goes to the first field in page order that has a message.
   const inputs = useRef<Record<InputPath, HTMLInputElement | HTMLTextAreaElement | null>>({
@@ -97,19 +172,26 @@ export function App({ client }: { client: NotesClient }): ReactElement {
   async function run(
     operation: "create" | "open",
     call: (signal: AbortSignal) => Promise<{ note?: Note | undefined }>,
-  ): Promise<void> {
+  ): Promise<RunOutcome> {
     setView({ state: "loading", operation });
     const settled = await latest(requests.current, call);
     if (settled === null) {
-      return; // superseded, cancelled or unmounted: a newer request owns the view
+      return "superseded"; // superseded, cancelled or unmounted: a newer request owns the view
     }
     if (!settled.ok) {
-      setView({ state: "failure", failure: toFailure(settled.reason) });
-    } else if (settled.value.note === undefined) {
-      setView({ state: "empty" });
-    } else {
-      setView({ state: "note", note: settled.value.note });
+      const failure: Failure =
+        settled.reason instanceof SessionExpiredError
+          ? { kind: "unauthenticated" }
+          : toFailure(settled.reason);
+      setView({ state: "failure", failure });
+      return { kind: "failed", reason: settled.reason };
     }
+    if (settled.value.note === undefined) {
+      setView({ state: "empty" });
+      return "empty";
+    }
+    setView({ state: "note", note: settled.value.note });
+    return "succeeded";
   }
 
   // While anything is in flight, Create waits. A read may be superseded: a newer Open cancels the
@@ -123,11 +205,69 @@ export function App({ client }: { client: NotesClient }): ReactElement {
       return;
     }
     mutating.current = true;
-    void run("create", (signal) =>
-      client.createNote({ note: { title, body } }, { signal }),
-    ).finally(() => {
-      mutating.current = false;
+    const epoch = scopeEpoch.current;
+    const submittedTitle = title;
+    const submittedBody = body;
+    const activeScope = sessionScope;
+    void (async () => {
+      let requestId = "";
+      if (activeScope !== null) {
+        const resolved = await createKey.current.forPayload(
+          activeScope,
+          submittedTitle,
+          submittedBody,
+        );
+        if (resolved === null || epoch !== scopeEpoch.current) {
+          return;
+        }
+        requestId = resolved;
+      }
+      createInFlight.current = activeScope !== null;
+      let outcome: RunOutcome;
+      try {
+        outcome = await run("create", (signal) =>
+          client.createNote(
+            { note: { title: submittedTitle, body: submittedBody }, requestId },
+            { signal },
+          ),
+        );
+      } finally {
+        if (epoch === scopeEpoch.current) {
+          createInFlight.current = false;
+        }
+      }
+      if (epoch === scopeEpoch.current) {
+        settleCreate(outcome, activeScope, submittedTitle, submittedBody);
+      }
+    })().finally(() => {
+      if (epoch === scopeEpoch.current) {
+        mutating.current = false;
+      }
     });
+  }
+
+  function settleCreate(
+    outcome: RunOutcome,
+    activeScope: string | null,
+    submittedTitle: string,
+    submittedBody: string,
+  ): void {
+    if (outcome === "succeeded") {
+      if (activeScope !== null) {
+        createKey.current.clear();
+      }
+      setTitle((current) => (current === submittedTitle ? "" : current));
+      setBody((current) => (current === submittedBody ? "" : current));
+      return;
+    }
+    if (
+      activeScope !== null &&
+      typeof outcome === "object" &&
+      outcome.kind === "failed" &&
+      (outcome.reason instanceof SessionExpiredError || !shouldRetainCreateKey(outcome.reason))
+    ) {
+      createKey.current.clear();
+    }
   }
 
   function open(event: FormEvent): void {
@@ -180,7 +320,15 @@ export function App({ client }: { client: NotesClient }): ReactElement {
           />
         </label>
         <FieldMessage id="body-error" text={fieldError(view, "note.body")} />
-        <button type="submit" aria-disabled={loading}>
+        <button
+          type="submit"
+          aria-disabled={loading}
+          onClick={(event) => {
+            if (event.detail > 1) {
+              event.preventDefault();
+            }
+          }}
+        >
           Create note
         </button>
       </form>

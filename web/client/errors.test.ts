@@ -11,13 +11,15 @@ import {
   ViolationSchema,
   ViolationsSchema,
 } from "../../api/buf/validate/validate_pb.js";
-import { describe, toFailure } from "./errors.js";
+import { describe, shouldRetainCreateKey, toFailure } from "./errors.js";
 
 function invalid(path: string[], message: string): ConnectError {
   const violations = create(ViolationsSchema, {
     violations: [
       create(ViolationSchema, {
-        field: create(FieldPathSchema, { elements: path.map((fieldName) => ({ fieldName })) }),
+        field: create(FieldPathSchema, {
+          elements: path.map((fieldName) => ({ fieldName })),
+        }),
         message,
       }),
     ],
@@ -54,7 +56,11 @@ test("a violation lands on its field", () => {
 
 test("a violation on a field with no input stays visible", () => {
   const failure = toFailure(invalid(["note", "other"], "other is wrong"));
-  assert.deepEqual(failure, { kind: "fields", fields: {}, general: ["other is wrong"] });
+  assert.deepEqual(failure, {
+    kind: "fields",
+    fields: {},
+    general: ["other is wrong"],
+  });
   assert.equal(describe(failure), "other is wrong");
 });
 
@@ -90,4 +96,34 @@ test("the violations fixture really encodes", () => {
 test("a value that cannot be described is still a failure", () => {
   assert.deepEqual(toFailure({ toString: "" }), { kind: "unknown" });
   assert.deepEqual(toFailure(Object.create(null)), { kind: "unknown" });
+});
+
+test("shouldRetainCreateKey keeps keys only for uncertain outcomes and drops clear refusals", () => {
+  assert.equal(shouldRetainCreateKey({ toString: "" }), true);
+  assert.equal(shouldRetainCreateKey(new TypeError("Failed to fetch")), true);
+  assert.equal(
+    shouldRetainCreateKey(
+      new ConnectError("x", Code.InvalidArgument, undefined, undefined, new TypeError("net")),
+    ),
+    true,
+  );
+  for (const code of [
+    Code.Unavailable,
+    Code.DeadlineExceeded,
+    Code.Canceled,
+    Code.Internal,
+    Code.Unknown,
+  ]) {
+    assert.equal(shouldRetainCreateKey(new ConnectError("transient", code)), true);
+  }
+  for (const code of [
+    Code.InvalidArgument,
+    Code.Unauthenticated,
+    Code.PermissionDenied,
+    Code.AlreadyExists,
+    Code.NotFound,
+    Code.FailedPrecondition,
+  ]) {
+    assert.equal(shouldRetainCreateKey(new ConnectError("refused", code)), false);
+  }
 });

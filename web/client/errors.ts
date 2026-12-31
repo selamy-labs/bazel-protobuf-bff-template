@@ -100,3 +100,30 @@ export function describe(failure: Failure): string {
       return "Something went wrong.";
   }
 }
+
+/**
+ * Whether a failed CreateNote call may have persisted on the server without delivering its reply,
+ * so a retry must reuse the same request_id. Clear server refusals return false so the refused
+ * key is discarded and the next attempt allocates a fresh key.
+ */
+export function shouldRetainCreateKey(reason: unknown): boolean {
+  let error: ConnectError;
+  try {
+    error = ConnectError.from(reason);
+  } catch {
+    return true;
+  }
+  if (neverReachedServer(reason, error)) {
+    return true;
+  }
+  switch (error.code) {
+    case Code.Unavailable:
+    case Code.DeadlineExceeded:
+    case Code.Canceled:
+    case Code.Internal:
+    case Code.Unknown:
+      return true;
+    default:
+      return false;
+  }
+}
