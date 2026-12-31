@@ -74,6 +74,10 @@ func StageName(stage registrypb.Stage) string {
 // grace, it adds at most this plus 9 s after the stage's work and cleanup.
 var bookkeepingBudget = 30 * time.Second
 
+// newTimeoutContext defaults to context.WithTimeout; tests may intercept it to synchronize
+// helper setup before triggering deadline expiry.
+var newTimeoutContext = context.WithTimeout
+
 // maxRetainedLog bounds one check's retained output.
 var maxRetainedLog int64 = 1 << 20
 
@@ -88,7 +92,7 @@ type planned struct {
 // Run executes one stage. Anything that prevents judging returns a ConfigError.
 func Run(ctx context.Context, options Options) (int, error) {
 	started := time.Now()
-	ctx, cancel := context.WithTimeout(ctx, options.Deadline)
+	ctx, cancel := newTimeoutContext(ctx, options.Deadline)
 	defer cancel()
 	scratch, err := os.MkdirTemp("", "quality-")
 	if err != nil {
@@ -564,7 +568,7 @@ var sandboxSummary = regexp.MustCompile(`(?m)^INFO: [0-9]+ process.*$`)
 // Identity it cannot establish goes in Problems and denies PASSED: full and pre-push evidence names
 // exactly what was tested.
 func (e *execution) receipt(ctx context.Context, git Git, results []Result, started time.Time, code int) *Receipt {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), bookkeepingBudget)
+	ctx, cancel := newTimeoutContext(context.WithoutCancel(ctx), bookkeepingBudget)
 	defer cancel()
 	options := e.options
 	receipt := &Receipt{
