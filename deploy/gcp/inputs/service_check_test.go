@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"testing/quick"
 )
 
 func assertErrContains(t *testing.T, err error, wantSubstr, desc string) {
@@ -2010,6 +2012,69 @@ func testStreamSummaryFailures(t *testing.T, dir string, validP1, validP2 []byte
 		string(validP1), string(validP2),
 	})
 	assertErrContains(t, CheckTestStream(p), "offline: a mock test failed", "errored > 0")
+
+	// Independent summary failure cases so removing status != "pass" or failed > 0 fails the suite.
+	independentCases := []struct {
+		name    string
+		file    string
+		summary string
+		wantErr string
+	}{
+		{
+			name:    "non-pass status with zero failures and errors",
+			file:    "status_fail_zero_counts.jsonl",
+			summary: `{"type": "test_summary", "test_summary": {"status": "fail", "passed": 9, "failed": 0, "errored": 0}}`,
+			wantErr: "offline: a mock test failed",
+		},
+		{
+			name:    "failed count with pass status",
+			file:    "failed_with_pass_status.jsonl",
+			summary: `{"type": "test_summary", "test_summary": {"status": "pass", "passed": 9, "failed": 1, "errored": 0}}`,
+			wantErr: "offline: a mock test failed",
+		},
+	}
+	for _, tc := range independentCases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Arrange
+			streamPath := writeTestStream(dir, tc.file, []string{tc.summary, string(validP1), string(validP2)})
+
+			// Act
+			err := CheckTestStream(streamPath)
+
+			// Assert
+			if err == nil || err.Error() != tc.wantErr {
+				t.Fatalf("%s: got err %v, want %q", tc.name, err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestVerifyTestSummaryRejectsAnyNonPassStatusIndependently(t *testing.T) {
+	// Arrange
+	const wantErr = "offline: a mock test failed"
+	property := func(status string, extraPassed uint8) bool {
+		if status == "pass" {
+			return true
+		}
+		summary := map[string]any{
+			"status":  status,
+			"passed":  float64(9 + int(extraPassed)),
+			"failed":  float64(0),
+			"errored": float64(0),
+		}
+
+		// Act
+		err := verifyTestSummary(summary)
+
+		// Assert
+		return err != nil && err.Error() == wantErr
+	}
+	cfg := &quick.Config{Rand: rand.New(rand.NewSource(160))}
+
+	// Act & Assert
+	if err := quick.Check(property, cfg); err != nil {
+		t.Fatalf("non-pass summary status was not rejected with %q: %v", wantErr, err)
+	}
 }
 
 func testStreamResourceFailures(t *testing.T, dir string, validSummary string, validP2 []byte) {
