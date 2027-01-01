@@ -127,3 +127,51 @@ test("shouldRetainCreateKey keeps keys only for uncertain outcomes and drops cle
     assert.equal(shouldRetainCreateKey(new ConnectError("refused", code)), false);
   }
 });
+
+test("shouldRetainCreateKey retains an existing key on 401/Unauthenticated while dropping fresh 401 and other refusals", () => {
+  // Arrange
+  const cases: { name: string; code: Code; existed: boolean; retain: boolean }[] = [
+    {
+      name: "existing pending key refused with Unauthenticated is retained",
+      code: Code.Unauthenticated,
+      existed: true,
+      retain: true,
+    },
+    {
+      name: "fresh initial key refused with Unauthenticated is cleared",
+      code: Code.Unauthenticated,
+      existed: false,
+      retain: false,
+    },
+    {
+      name: "existing key refused with InvalidArgument is cleared",
+      code: Code.InvalidArgument,
+      existed: true,
+      retain: false,
+    },
+    {
+      name: "existing key refused with AlreadyExists is cleared",
+      code: Code.AlreadyExists,
+      existed: true,
+      retain: false,
+    },
+    {
+      name: "existing key refused with PermissionDenied is cleared",
+      code: Code.PermissionDenied,
+      existed: true,
+      retain: false,
+    },
+  ];
+
+  // Act
+  const actual = cases.map(({ name, code, existed }) => ({
+    name,
+    retain: shouldRetainCreateKey(new ConnectError("refused", code), existed),
+  }));
+
+  // Assert
+  assert.deepEqual(
+    actual,
+    cases.map(({ name, retain }) => ({ name, retain })),
+  );
+});

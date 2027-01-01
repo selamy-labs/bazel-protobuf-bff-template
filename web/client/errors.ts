@@ -104,9 +104,11 @@ export function describe(failure: Failure): string {
 /**
  * Whether a failed CreateNote call may have persisted on the server without delivering its reply,
  * so a retry must reuse the same request_id. Clear server refusals return false so the refused
- * key is discarded and the next attempt allocates a fresh key.
+ * key is discarded and the next attempt allocates a fresh key, except an unauthenticated refusal
+ * on an already-transmitted retry key (`existed === true`), whose earlier attempt may still have
+ * persisted before the session token became invalid.
  */
-export function shouldRetainCreateKey(reason: unknown): boolean {
+export function shouldRetainCreateKey(reason: unknown, existed = false): boolean {
   let error: ConnectError;
   try {
     error = ConnectError.from(reason);
@@ -123,6 +125,8 @@ export function shouldRetainCreateKey(reason: unknown): boolean {
     case Code.Internal:
     case Code.Unknown:
       return true;
+    case Code.Unauthenticated:
+      return existed;
     default:
       return false;
   }
