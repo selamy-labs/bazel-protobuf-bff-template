@@ -4,7 +4,7 @@
 #
 #   neutrality_test.sh <neutrality.sh>
 set -euo pipefail
-unset GITHUB_EVENT_NAME GITHUB_EVENT_PATH GITHUB_ACTOR GITHUB_RUN_ID
+unset GITHUB_EVENT_NAME GITHUB_EVENT_PATH GITHUB_ACTOR GITHUB_RUN_ID GITHUB_ACTIONS
 case "$1" in /*) S="$1" ;; *) S="$PWD/$1" ;; esac; T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.com GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.com
 printf 'example.com\n' >"$T/allow"
@@ -1052,5 +1052,123 @@ expect "private marker inside demo-evidence/pr-* status.json fails" 1 "$S" "$T/p
 # 12g) Negative: App login rejected as PR actor on pull_request event
 printf '{"pull_request": {"user": {"login": "selamy-factory-publisher[bot]"}}}\n' >"$T/pr-event-pub.json"
 expect "PR event opened by selamy-factory-publisher[bot] fails neutrality" 1 env GITHUB_EVENT_NAME=pull_request GITHUB_EVENT_PATH="$T/pr-event-pub.json" GITHUB_ACTOR="$pub_name" "$S" "$T/pub-ok" --allow "$allow_canonical" --base "$(git -C "$T/pub-ok" rev-parse main)"
+
+# 13) Multi-worktree / local branch scope (#172)
+init_pub_repo "$T/wt-main"
+wt_base="$(git -C "$T/wt-main" rev-parse HEAD)"
+
+# Sibling linked worktree holding unapproved author/committer, secret blob, private marker, and bad refname
+wt_secret="AKIA$(printf '%s%s' 'IOSFODNN' '7EXAMPLE')"
+git -C "$T/wt-main" worktree add -q -b sibling-dirty "$T/wt-sibling" "$wt_base"
+(
+  cd "$T/wt-sibling"
+  printf 'secret=%s\nmarker=%s\n' "$wt_secret" "$marker" >sibling.txt
+  git add sibling.txt
+  GIT_AUTHOR_NAME="Unapproved Human" GIT_AUTHOR_EMAIL="$human_selamy" \
+    GIT_COMMITTER_NAME="Unapproved Human" GIT_COMMITTER_EMAIL="$human_selamy" \
+    git commit -q -m "unapproved sibling worktree commit"
+)
+git -C "$T/wt-main" branch "topic/sibling-bad${at}foreign.example" sibling-dirty
+
+# Clean linked worktree and detached push-worktree (as pre-push creates) on top of wt_base
+git -C "$T/wt-main" worktree add -q -b clean-push "$T/wt-clean" "$wt_base"
+(
+  cd "$T/wt-clean"
+  printf 'clean change\n' >clean.txt
+  git add clean.txt
+  GIT_AUTHOR_NAME="selamy-labs-bot" GIT_AUTHOR_EMAIL="$bot_committer" \
+    GIT_COMMITTER_NAME="selamy-labs-bot" GIT_COMMITTER_EMAIL="$bot_committer" \
+    git commit -q -m "clean pushed commit"
+)
+wt_clean_sha="$(git -C "$T/wt-clean" rev-parse HEAD)"
+git -C "$T/wt-main" worktree add -q --detach "$T/wt-push" "$wt_clean_sha"
+
+# Positive: branch-scoped scan (--base without CI event) passes despite dirty sibling worktree
+expect "clean branch in multi-worktree clone passes neutrality with --base" 0 \
+  "$S" "$T/wt-clean" --allow "$allow_canonical" --base "$wt_base"
+expect "detached push-worktree in multi-worktree clone passes neutrality with --base" 0 \
+  "$S" "$T/wt-push" --allow "$allow_canonical" --base "$wt_base"
+expect "branch-scoped private marker scan ignores marker in sibling worktree" 0 \
+  "$S" "$T/wt-clean" --allow "$allow_canonical" --base "$wt_base" --markers "$T/markers" --mapping "$T/map-wt-clean"
+
+# Whole-export scans remain intact and still fail on sibling worktree defects
+expect "whole-export scan without --base still fails on sibling worktree defect" 1 \
+  "$S" "$T/wt-clean" --allow "$allow_canonical"
+expect "CI push event scan with --base still fails on sibling worktree defect" 1 \
+  "$S" "$T/wt-clean" --allow "$allow_canonical" --base "$wt_base" --event push
+expect "CI GITHUB_RUN_ID scan with --base still fails on sibling worktree defect" 1 \
+  env GITHUB_RUN_ID=99999 "$S" "$T/wt-clean" --allow "$allow_canonical" --base "$wt_base"
+
+# Fail-closed: defects reachable from HEAD or base..HEAD still fail in branch-scoped mode
+git -C "$T/wt-main" worktree add -q -b bad-author-push "$T/wt-bad-author" "$wt_base"
+(
+  cd "$T/wt-bad-author"
+  GIT_AUTHOR_NAME="Unapproved Human" GIT_AUTHOR_EMAIL="$human_selamy" \
+    GIT_COMMITTER_NAME="selamy-labs-bot" GIT_COMMITTER_EMAIL="$bot_committer" \
+    git commit -q --allow-empty -m "bad author on pushed branch"
+)
+expect "branch-scoped scan fails on unapproved author in base..HEAD" 1 \
+  "$S" "$T/wt-bad-author" --allow "$allow_canonical" --base "$wt_base"
+
+git -C "$T/wt-main" worktree add -q -b bad-deleted-blob "$T/wt-bad-blob" "$wt_base"
+(
+  cd "$T/wt-bad-blob"
+  printf 'secret=%s\n' "$wt_secret" >leaked.txt
+  git add leaked.txt
+  GIT_AUTHOR_NAME="selamy-labs-bot" GIT_AUTHOR_EMAIL="$bot_committer" \
+    GIT_COMMITTER_NAME="selamy-labs-bot" GIT_COMMITTER_EMAIL="$bot_committer" \
+    git commit -q -m "add secret"
+  git rm -q leaked.txt
+  GIT_AUTHOR_NAME="selamy-labs-bot" GIT_AUTHOR_EMAIL="$bot_committer" \
+    GIT_COMMITTER_NAME="selamy-labs-bot" GIT_COMMITTER_EMAIL="$bot_committer" \
+    git commit -q -m "remove secret"
+)
+expect "branch-scoped scan fails on deleted secret blob in base..HEAD" 1 \
+  "$S" "$T/wt-bad-blob" --allow "$allow_canonical" --base "$wt_base"
+
+git -C "$T/wt-main" worktree add -q -b bad-path-push "$T/wt-bad-path" "$wt_base"
+(
+  cd "$T/wt-bad-path"
+  printf 'x\n' >"bad${at}foreign.example.txt"
+  git add "bad${at}foreign.example.txt"
+  GIT_AUTHOR_NAME="selamy-labs-bot" GIT_AUTHOR_EMAIL="$bot_committer" \
+    GIT_COMMITTER_NAME="selamy-labs-bot" GIT_COMMITTER_EMAIL="$bot_committer" \
+    git commit -q -m "bad path on pushed branch"
+)
+expect "branch-scoped scan fails on disallowed path in base..HEAD" 1 \
+  "$S" "$T/wt-bad-path" --allow "$allow_canonical" --base "$wt_base"
+
+# Disallowed refname pointing at the pushed commit fails even from detached push-worktree
+git -C "$T/wt-main" branch "topic/pushed-bad${at}foreign.example" "$wt_clean_sha"
+expect "detached push-worktree fails when ref pointing at pushed commit has disallowed email" 1 \
+  "$S" "$T/wt-push" --allow "$allow_canonical" --base "$wt_base"
+git -C "$T/wt-main" branch -D "topic/pushed-bad${at}foreign.example" >/dev/null
+
+# Annotated tag with disallowed email pointing at pushed commit fails
+git -C "$T/wt-clean" tag -a "v-pushed-tag" -m "contact: bad${at}foreign.example" "$wt_clean_sha"
+expect "branch-scoped scan fails on annotated tag with disallowed email at pushed commit" 1 \
+  "$S" "$T/wt-push" --allow "$allow_canonical" --base "$wt_base"
+git -C "$T/wt-clean" tag -d "v-pushed-tag" >/dev/null
+
+# Defect in ancestor history at or before base still fails in branch-scoped mode
+init_pub_repo "$T/wt-bad-ancestor"
+(
+  cd "$T/wt-bad-ancestor"
+  printf 'secret=%s\n' "$wt_secret" >old.txt
+  git add old.txt
+  GIT_AUTHOR_NAME="selamy-labs-bot" GIT_AUTHOR_EMAIL="$bot_committer" \
+    GIT_COMMITTER_NAME="selamy-labs-bot" GIT_COMMITTER_EMAIL="$bot_committer" \
+    git commit -q -m "ancestor defect"
+)
+wt_bad_ancestor_base="$(git -C "$T/wt-bad-ancestor" rev-parse HEAD)"
+(
+  cd "$T/wt-bad-ancestor"
+  git checkout -q -b clean-tip "$wt_bad_ancestor_base"
+  GIT_AUTHOR_NAME="selamy-labs-bot" GIT_AUTHOR_EMAIL="$bot_committer" \
+    GIT_COMMITTER_NAME="selamy-labs-bot" GIT_COMMITTER_EMAIL="$bot_committer" \
+    git commit -q --allow-empty -m "clean commit on dirty ancestor"
+)
+expect "branch-scoped scan fails on defect in ancestor history at or before base" 1 \
+  "$S" "$T/wt-bad-ancestor" --allow "$allow_canonical" --base "$wt_bad_ancestor_base"
 
 echo "fixture failures: $failures"; exit "$failures"
