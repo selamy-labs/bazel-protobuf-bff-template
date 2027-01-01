@@ -288,7 +288,7 @@ export function App({
       typeof outcome === "object" &&
       outcome.kind === "failed" &&
       !(outcome.reason instanceof SessionExpiredError) &&
-      !shouldRetainCreateKey(outcome.reason)
+      !shouldRetainCreateKey(outcome.reason, pendingEntry.existed)
     ) {
       createKey.current.clearEntry(pendingEntry.fingerprint);
     }

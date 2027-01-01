@@ -14,7 +14,7 @@ import {
   ViolationSchema,
   ViolationsSchema,
 } from "../../proto/buf/validate/validate_pb.js";
-import { describe, toFailure, type Failure } from "./errors.js";
+import { describe, shouldRetainCreateKey, toFailure, type Failure } from "./errors.js";
 import { createNotesClient } from "./transport.js";
 
 const kinds: Failure["kind"][] = [
@@ -164,6 +164,32 @@ const headerValue = fc
   .stringMatching(/^[\x20-\x7e]{1,64}$/)
   .map((value) => value.trim())
   .filter((value) => value !== "");
+
+test("shouldRetainCreateKey retains uncertain outcomes and only existing keys on Unauthenticated", () => {
+  // Arrange
+  const uncertain = new Set<Code>([
+    Code.Unavailable,
+    Code.DeadlineExceeded,
+    Code.Canceled,
+    Code.Internal,
+    Code.Unknown,
+  ]);
+
+  // Act & Assert
+  fc.assert(
+    fc.property(fc.constantFrom(...codes), fc.string(), fc.boolean(), (code, message, existed) => {
+      const expected = uncertain.has(code) || (code === Code.Unauthenticated && existed);
+      assert.equal(shouldRetainCreateKey(new ConnectError(message, code), existed), expected);
+    }),
+    runs,
+  );
+  fc.assert(
+    fc.property(fc.string(), fc.boolean(), (message, existed) => {
+      assert.equal(shouldRetainCreateKey(new TypeError(message), existed), true);
+    }),
+    runs,
+  );
+});
 
 test("the transport sends exactly the credential it is given, and nothing without one", async () => {
   const original = globalThis.fetch;

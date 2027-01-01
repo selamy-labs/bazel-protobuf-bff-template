@@ -761,3 +761,131 @@ test("session expiry after a timed-out save retains the retry key and avoids dup
   await expect(notes.getByTestId("note-name")).toHaveText(savedName);
   expect(seenRequestIds[1]).toBe(seenRequestIds[0]);
 });
+
+test("a CreateNote retry refused with 401 retains its pending request_id and does not duplicate after fresh sign-in", async ({
+  notes,
+  stack,
+}) => {
+  // Arrange
+  await notes.addInitScript(() => {
+    const realNow = Date.now.bind(Date);
+    window.__fixedNow = null;
+    Date.now = () => window.__fixedNow ?? realNow();
+  });
+
+  const seenRequestIds = [];
+  let dropFirstReply = true;
+  let savedName = "";
+  await notes.route("**/template.notes.v1.NoteService/CreateNote", async (route) => {
+    const payload = route.request().postDataJSON();
+    seenRequestIds.push(payload?.requestId ?? "");
+    if (!dropFirstReply) {
+      await route.continue();
+      return;
+    }
+    dropFirstReply = false;
+    const response = await route.fetch();
+    expect(response.status()).toBe(200);
+    const bodyText = await response.text();
+    savedName = JSON.parse(bodyText)?.note?.name ?? "";
+    await route.abort("timedout");
+  });
+
+  stack.issuer.ttlSeconds = 30;
+  try {
+    await signIn(notes, stack, "ana");
+  } finally {
+    stack.issuer.ttlSeconds = 3600;
+  }
+
+  // First attempt persists on BFF, then reply is lost so request_id stays pending.
+  await createNote(notes, "Timed out then 401", "retain pending key");
+  await expect(notes.getByTestId("failure")).toHaveText("The service is unavailable. Try again.");
+  expect(savedName).toMatch(/^notes\//);
+
+  // Invalidate credential server-side while local expiresAt is still in the future.
+  await notes.evaluate(() => {
+    const raw = sessionStorage.getItem("signin.session");
+    if (!raw) {
+      throw new Error("expected active signin.session");
+    }
+    const session = JSON.parse(raw);
+    session.credential = `${session.credential}x`;
+    sessionStorage.setItem("signin.session", JSON.stringify(session));
+  });
+
+  // Act: retry receives HTTP 401 from the real BFF, then session expires and user signs back in.
+  const [retry401Response] = await Promise.all([
+    notes.waitForResponse((r) => r.url().endsWith("/CreateNote")),
+    createNote(notes, "Timed out then 401", "retain pending key"),
+  ]);
+  await expect(notes.getByTestId("failure")).toHaveText(refused);
+  const pendingAfter401 = await notes.evaluate(() =>
+    sessionStorage.getItem("notes.create.pending"),
+  );
+
+  await notes.evaluate(() => {
+    const session = JSON.parse(sessionStorage.getItem("signin.session") ?? "null");
+    window.__fixedNow = session.expiresAt + 1000;
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect(notes.getByTestId("sign-in").getByRole("status")).toHaveText("Not signed in.");
+
+  await notes.evaluate(() => {
+    window.__fixedNow = null;
+  });
+  await signIn(notes, stack, "ana");
+  await createNote(notes, "Timed out then 401", "retain pending key");
+
+  // Assert
+  await expect(notes.getByTestId("note-name")).toHaveText(savedName);
+  const pendingAfterSuccess = await notes.evaluate(() =>
+    sessionStorage.getItem("notes.create.pending"),
+  );
+  expect({
+    retry401Status: retry401Response.status(),
+    retainedAfter401: pendingAfter401 !== null,
+    reusedOn401: seenRequestIds[1] === seenRequestIds[0],
+    reusedAfterReSignIn: seenRequestIds[2] === seenRequestIds[0],
+    clearedAfterSuccess: pendingAfterSuccess === null,
+  }).toEqual({
+    retry401Status: 401,
+    retainedAfter401: true,
+    reusedOn401: true,
+    reusedAfterReSignIn: true,
+    clearedAfterSuccess: true,
+  });
+});
+
+test("an initial CreateNote attempt refused with 401 clears its never-persisted pending key", async ({
+  notes,
+  stack,
+}) => {
+  // Arrange
+  await signIn(notes, stack, "ana");
+  await notes.evaluate(() => {
+    const raw = sessionStorage.getItem("signin.session");
+    if (!raw) {
+      throw new Error("expected active signin.session");
+    }
+    const session = JSON.parse(raw);
+    session.credential = `${session.credential}x`;
+    sessionStorage.setItem("signin.session", JSON.stringify(session));
+  });
+
+  // Act
+  const [response] = await Promise.all([
+    notes.waitForResponse((r) => r.url().endsWith("/CreateNote")),
+    createNote(notes, "Initial 401 draft", "never persisted"),
+  ]);
+
+  // Assert
+  await expect(notes.getByTestId("failure")).toHaveText(refused);
+  const pendingAfter401 = await notes.evaluate(() =>
+    sessionStorage.getItem("notes.create.pending"),
+  );
+  expect({ status: response.status(), pendingAfter401 }).toEqual({
+    status: 401,
+    pendingAfter401: null,
+  });
+});
