@@ -169,14 +169,24 @@ repo_top="$(git -C "$repo" rev-parse --path-format=absolute --show-toplevel 2>/d
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
+# Validate base if specified.
+base_sha=""
+if [[ -n "$base" ]]; then
+  base_sha="$(git -C "$repo" rev-parse --verify --quiet "${base}^{commit}")" || die "cannot resolve base revision: $base"
+fi
+# Local pre-push and verify.sh --base invocations (no CI event/env) judge HEAD and base ancestry
+# plus refs pointing at pushed commits, rather than unrelated sibling worktrees or local branches.
+# Whole-export scans (no --base) and CI events keep scanning every ref in the repository.
+branch_scoped=0
+if [[ -z "$target_commit" && -n "$base_sha" && -z "$event" && -z "${GITHUB_ACTIONS:-}" && -z "${GITHUB_RUN_ID:-}" ]]; then
+  branch_scoped=1
+fi
+
 if [[ -n "$target_commit" ]]; then
   target_sha="$(git -C "$repo" rev-parse --verify --quiet "${target_commit}^{commit}")" || die "cannot resolve target commit: $target_commit"
   printf '%s\n' "$target_sha" >"$work/commits.list"
 
-  diff_base=""
-  if [[ -n "$base" ]]; then
-    diff_base="$(git -C "$repo" rev-parse --verify --quiet "${base}^{commit}" 2>/dev/null || true)"
-  fi
+  diff_base="$base_sha"
   if [[ -z "$diff_base" ]]; then
     diff_base="$(git -C "$repo" rev-parse --verify --quiet "${target_sha}^" 2>/dev/null || true)"
   fi
@@ -210,32 +220,60 @@ if [[ -n "$target_commit" ]]; then
   while read -r sha; do git -C "$repo" cat-file -p "$sha" >"$work/blob/$sha" || die "cannot read blob $sha"; done <"$work/blobs"
 else
   # Every term and marker is read into files, never into pipelines whose exit a match could cut short.
-  git -C "$repo" rev-list --all --reflog >"$work/commits.list" || die "cannot list commits"
+  if [[ $branch_scoped -eq 1 ]]; then
+    head_sha="$(git -C "$repo" rev-parse --verify --quiet "HEAD^{commit}")" || die "cannot resolve HEAD revision"
+    git -C "$repo" rev-list "$head_sha" "$base_sha" >"$work/commits.list" || die "cannot list commits"
+  else
+    git -C "$repo" rev-list --all --reflog >"$work/commits.list" || die "cannot list commits"
+  fi
   # Every path association in every reachable tree, raw: ls-tree -z keeps names literal, and nothing is deduplicated
   # before a name is seen. rev-list --objects would show one name for identical content under two names. A ref may
-  # also name a tree or a blob directly, or an annotated tag chain that ends in one, so every ref is peeled and a
-  # tree or blob it reaches is listed too, under the ref's own name.
+  # also name a tree or a blob directly, or an annotated tag chain that ends in one, so in whole-export mode every
+  # ref is peeled and a tree or blob it reaches is listed too, under the ref's own name.
   : >"$work/paths.z"
   while read -r commit; do
     git -C "$repo" ls-tree -r -z --format='%(objectname)%x09%(path)%x00' "$commit" >>"$work/paths.z" || die "cannot list the tree of $commit"
   done <"$work/commits.list"
-  while read -r ref; do
-    peeled="$(git -C "$repo" rev-parse --verify --quiet "$ref^{}")" || die "cannot peel $ref"
-    kind="$(git -C "$repo" cat-file -t "$peeled")" || die "cannot type what $ref names"
-    case "$kind" in
-      commit) ;;
-      tree) git -C "$repo" ls-tree -r -z --format="%(objectname)%x09$ref:%(path)%x00" "$peeled" >>"$work/paths.z" || die "cannot list the tree $ref names" ;;
-      blob) printf '%s\t%s\0' "$peeled" "$ref" >>"$work/paths.z" ;;
-      *) die "$ref names a $kind" ;;
-    esac
-  done < <(git -C "$repo" for-each-ref --format='%(refname)')
-  # And every object reachable at all, so that nothing the listing above could miss is left unread.
-  git -C "$repo" rev-list --objects --all --reflog | cut -d' ' -f1 >"$work/objects.all" || die "cannot list objects"
+  if [[ $branch_scoped -eq 1 ]]; then
+    git -C "$repo" rev-list --objects "$head_sha" "$base_sha" | cut -d' ' -f1 >"$work/objects.all" || die "cannot list objects"
+    git -C "$repo" rev-list "$base_sha..$head_sha" >"$work/pushed.commits" || die "cannot list pushed commits"
+    head_ref="$(git -C "$repo" symbolic-ref --quiet HEAD 2>/dev/null || true)"
+    git -C "$repo" for-each-ref --format='%(refname)%09%(objecttype)%09%(objectname)%1f%(contents)%00' >"$work/all_refs.z" || die "cannot read refs"
+    : >"$work/refs"
+    while IFS= read -r -d '' record; do
+      record="${record#$'\n'}"
+      [[ -n "$record" ]] || continue
+      header="${record%%$'\x1f'*}"
+      contents="${record#*$'\x1f'}"
+      IFS=$'\t' read -r refname objtype objsha <<<"$header"
+      target=""
+      case "$objtype" in
+        commit) target="$objsha" ;;
+        tag) target="$(git -C "$repo" rev-parse --verify --quiet "${refname}^{commit}" 2>/dev/null || true)" ;;
+      esac
+      if [[ -n "$head_ref" && "$refname" == "$head_ref" ]] || { [[ -n "$target" ]] && grep -qxF -- "$target" "$work/pushed.commits"; }; then
+        printf '%s\037%s\n' "$refname" "$contents" >>"$work/refs"
+      fi
+    done <"$work/all_refs.z"
+  else
+    while read -r ref; do
+      peeled="$(git -C "$repo" rev-parse --verify --quiet "$ref^{}")" || die "cannot peel $ref"
+      kind="$(git -C "$repo" cat-file -t "$peeled")" || die "cannot type what $ref names"
+      case "$kind" in
+        commit) ;;
+        tree) git -C "$repo" ls-tree -r -z --format="%(objectname)%x09$ref:%(path)%x00" "$peeled" >>"$work/paths.z" || die "cannot list the tree $ref names" ;;
+        blob) printf '%s\t%s\0' "$peeled" "$ref" >>"$work/paths.z" ;;
+        *) die "$ref names a $kind" ;;
+      esac
+    done < <(git -C "$repo" for-each-ref --format='%(refname)')
+    # And every object reachable at all, so that nothing the listing above could miss is left unread.
+    git -C "$repo" rev-list --objects --all --reflog | cut -d' ' -f1 >"$work/objects.all" || die "cannot list objects"
+    git -C "$repo" for-each-ref --format='%(refname)%x1f%(contents)' >"$work/refs" || die "cannot read refs"
+  fi
   LC_ALL=C sort -z -u "$work/paths.z" >"$work/paths.zu"
   { cut -z -f1 "$work/paths.zu" | tr '\0' '\n'; cat "$work/objects.all"; } | sort -u >"$work/blobs.candidates"
   git -C "$repo" cat-file --batch-check='%(objectname) %(objecttype)' <"$work/blobs.candidates" | awk '$2 == "blob" {print $1}' | sort -u >"$work/blobs" || die "cannot type objects"
   cut -z -f2- "$work/paths.zu" | LC_ALL=C sort -z -u >"$work/pathnames.z"
-  git -C "$repo" for-each-ref --format='%(refname)%x1f%(contents)' >"$work/refs" || die "cannot read refs"
   commits="$(wc -l <"$work/commits.list")"
   blobs="$(wc -l <"$work/blobs")"
   paths="$(tr -cd '\0' <"$work/pathnames.z" | wc -c)"
@@ -352,12 +390,6 @@ while read -r sha; do scan_file "$work/blob/$sha" "blob $sha"; done <"$work/blob
 scan_file "$work/pathnames" "a path"
 for file in "$work"/commit/*; do [[ -e "$file" ]] || continue; scan_file "$file" "commit ${file##*/}"; done
 scan_file "$work/refnames" "a ref name or tag message"
-
-# Validate base if specified
-base_sha=""
-if [[ -n "$base" ]]; then
-  base_sha="$(git -C "$repo" rev-parse --verify --quiet "${base}^{commit}")" || die "cannot resolve base revision: $base"
-fi
 
 # PR-time merge ratchet: require single commit on top of ratchet base for PR comparisons
 ratchet_base=""
